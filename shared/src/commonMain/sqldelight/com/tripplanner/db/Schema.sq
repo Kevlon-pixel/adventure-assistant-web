@@ -1,0 +1,191 @@
+-- Локальная база приложения. Поездки редактируются здесь и затем синхронизируются
+-- с сервером; каталог и маршруты кэшируются для просмотра без сети.
+
+-- Карточки мест, которые приложение уже видело. Хранятся целиком в JSON:
+-- искать по полям не нужно, достаточно доставать по id.
+CREATE TABLE place (
+  id TEXT NOT NULL PRIMARY KEY,
+  json TEXT NOT NULL
+);
+
+-- dirty = 1 — строка изменена на устройстве и ещё не отправлена на сервер.
+-- deleted_at — мягкое удаление: строка живёт, пока сервер не подтвердит удаление.
+CREATE TABLE trip (
+  id TEXT NOT NULL PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT,
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,
+  cover_url TEXT,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  dirty INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE trip_item (
+  id TEXT NOT NULL PRIMARY KEY,
+  trip_id TEXT NOT NULL,
+  place_id TEXT,
+  custom_title TEXT,
+  custom_lat REAL,
+  custom_lon REAL,
+  day_index INTEGER NOT NULL,
+  position INTEGER NOT NULL,
+  start_time TEXT,
+  duration_min INTEGER,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  dirty INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX trip_item_trip ON trip_item(trip_id);
+
+CREATE TABLE trip_note (
+  id TEXT NOT NULL PRIMARY KEY,
+  trip_id TEXT NOT NULL,
+  item_id TEXT,
+  text TEXT NOT NULL,
+  photos TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  deleted_at TEXT,
+  dirty INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX trip_note_trip ON trip_note(trip_id);
+
+-- Построенные маршруты: ключ — профиль и точки, значение — ответ сервера.
+CREATE TABLE route_cache (
+  key TEXT NOT NULL PRIMARY KEY,
+  json TEXT NOT NULL
+);
+
+-- Мелкие значения: курсор синхронизации, кэш справочников.
+CREATE TABLE kv (
+  key TEXT NOT NULL PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+-- Места
+
+upsertPlace:
+INSERT OR REPLACE INTO place(id, json) VALUES (?, ?);
+
+selectPlace:
+SELECT json FROM place WHERE id = ?;
+
+-- Поездки
+
+selectTrips:
+SELECT trip.*,
+  (SELECT COUNT(*) FROM trip_item WHERE trip_item.trip_id = trip.id AND trip_item.deleted_at IS NULL) AS items_count
+FROM trip
+WHERE deleted_at IS NULL
+ORDER BY start_date DESC, id;
+
+selectTrip:
+SELECT * FROM trip WHERE id = ?;
+
+upsertTrip:
+INSERT OR REPLACE INTO trip(id, title, description, start_date, end_date, cover_url, updated_at, deleted_at, dirty)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+dirtyTrips:
+SELECT * FROM trip WHERE dirty = 1 LIMIT ?;
+
+clearTripDirty:
+UPDATE trip SET dirty = 0 WHERE id = ? AND updated_at = ?;
+
+deleteTrip:
+DELETE FROM trip WHERE id = ?;
+
+-- Пункты расписания
+
+selectItems:
+SELECT trip_item.*, place.json AS place_json
+FROM trip_item
+LEFT JOIN place ON place.id = trip_item.place_id
+WHERE trip_item.trip_id = ? AND trip_item.deleted_at IS NULL
+ORDER BY trip_item.day_index, trip_item.position, trip_item.id;
+
+selectItem:
+SELECT * FROM trip_item WHERE id = ?;
+
+selectItemsOfDay:
+SELECT * FROM trip_item
+WHERE trip_id = ? AND day_index = ? AND deleted_at IS NULL
+ORDER BY position, id;
+
+selectItemsAfterDay:
+SELECT * FROM trip_item
+WHERE trip_id = ? AND day_index > ? AND deleted_at IS NULL
+ORDER BY day_index, position, id;
+
+upsertItem:
+INSERT OR REPLACE INTO trip_item(id, trip_id, place_id, custom_title, custom_lat, custom_lon, day_index, position,
+  start_time, duration_min, updated_at, deleted_at, dirty)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+dirtyItems:
+SELECT * FROM trip_item WHERE dirty = 1 LIMIT ?;
+
+clearItemDirty:
+UPDATE trip_item SET dirty = 0 WHERE id = ? AND updated_at = ?;
+
+deleteItem:
+DELETE FROM trip_item WHERE id = ?;
+
+deleteItemsOfTrip:
+DELETE FROM trip_item WHERE trip_id = ?;
+
+-- Заметки
+
+selectNotes:
+SELECT * FROM trip_note WHERE trip_id = ? AND deleted_at IS NULL ORDER BY created_at DESC, id;
+
+selectNote:
+SELECT * FROM trip_note WHERE id = ?;
+
+upsertNote:
+INSERT OR REPLACE INTO trip_note(id, trip_id, item_id, text, photos, created_at, updated_at, deleted_at, dirty)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+dirtyNotes:
+SELECT * FROM trip_note WHERE dirty = 1 LIMIT ?;
+
+clearNoteDirty:
+UPDATE trip_note SET dirty = 0 WHERE id = ? AND updated_at = ?;
+
+deleteNote:
+DELETE FROM trip_note WHERE id = ?;
+
+deleteNotesOfTrip:
+DELETE FROM trip_note WHERE trip_id = ?;
+
+-- Маршруты и мелкие значения
+
+upsertRoute:
+INSERT OR REPLACE INTO route_cache(key, json) VALUES (?, ?);
+
+selectRoute:
+SELECT json FROM route_cache WHERE key = ?;
+
+putValue:
+INSERT OR REPLACE INTO kv(key, value) VALUES (?, ?);
+
+getValue:
+SELECT value FROM kv WHERE key = ?;
+
+-- Очистка личных данных при выходе из аккаунта (каталог и маршруты общие — остаются).
+
+wipeTrips:
+DELETE FROM trip;
+
+wipeItems:
+DELETE FROM trip_item;
+
+wipeNotes:
+DELETE FROM trip_note;
+
+wipeSyncCursor:
+DELETE FROM kv WHERE key = 'sync_cursor';
