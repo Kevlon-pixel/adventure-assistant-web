@@ -14,7 +14,11 @@ flowchart LR
     tiles["OpenFreeMap<br/>подложка карты"]
     commons["Викисклад<br/>фотографии мест"]
 
+    fcm["Firebase Cloud Messaging"]
+
     app -- "HTTP/JSON" --> api
+    api -- "напоминания" --> fcm
+    fcm -. "push" .-> app
     app -- "векторные плитки" --> tiles
     app -- "изображения" --> commons
 ```
@@ -106,6 +110,10 @@ sequenceDiagram
 
 На Android приложение передаёт в общий модуль контекст при старте
 (`PlannerApp`).
+
+Отдельно стоит Firebase: он есть только на Android, поэтому весь его код лежит в
+модуле `androidApp` (`Push.kt`), а не в общем. Общий код знает о нём только
+через интерфейс `PushTokenSource`, который приложение задаёт при старте.
 
 ## Структура репозитория
 
