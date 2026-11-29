@@ -6,6 +6,7 @@ import com.tripplanner.model.TravelProfile
 import com.tripplanner.ui.formatDateRange
 import com.tripplanner.ui.formatDistance
 import com.tripplanner.ui.formatDuration
+import com.tripplanner.ui.formatMoment
 import com.tripplanner.ui.formatOpeningHours
 import com.tripplanner.ui.formatTime
 import com.tripplanner.ui.phoneUri
@@ -20,6 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
+import kotlinx.datetime.TimeZone
 
 class FormattingTest {
     @Test
@@ -123,5 +125,16 @@ class FormattingTest {
             splitPhones("+7 4012 467143; +7 4012 467131"),
         )
         assertEquals("tel:+74012531744", phoneUri("+7 4012 53-17-44"))
+    }
+
+    @Test
+    fun momentIsShownByDeviceClock() {
+        val kaliningrad = TimeZone.of("Europe/Kaliningrad")
+        // Заметку записали в 14:20 по Гринвичу — в Калининграде это 16:20.
+        assertEquals("29 ноября, 16:20", formatMoment("2026-11-29T14:20:31Z", kaliningrad))
+        // Около полуночи дата берётся местная, а не по Гринвичу.
+        assertEquals("1 декабря, 00:05", formatMoment("2026-11-30T22:05:00Z", kaliningrad))
+        // Запись, которую не разобрать, даты не даёт — на экране её просто нет.
+        assertEquals(null, formatMoment("вчера", kaliningrad))
     }
 }
