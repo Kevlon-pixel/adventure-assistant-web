@@ -1,0 +1,71 @@
+package com.tripplanner.data
+
+import com.tripplanner.model.User
+import com.tripplanner.model.UserUpdate
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
+
+/**
+ * Граф зависимостей приложения: все долгоживущие объекты создаются здесь один раз.
+ * Экраны получают их через [AppGraph.instance].
+ */
+class AppGraph {
+    // Задачи приложения не привязаны к экрану: синхронизация должна доработать,
+    // даже если пользователь уже ушёл с экрана, где сделал правку.
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    val session = SessionStore()
+    val store = LocalStore(createSqlDriver())
+    val api = Api(session)
+    val sync = SyncManager(store, api, session, scope)
+    val trips = TripRepository(store, sync)
+    val catalog = CatalogRepository(store, api)
+    val auth = AuthRepository(session, api, store, sync)
+
+    companion object {
+        val instance: AppGraph by lazy { AppGraph() }
+    }
+}
+
+class AuthRepository(
+    private val session: SessionStore,
+    private val api: Api,
+    private val store: LocalStore,
+    private val sync: SyncManager,
+) {
+    suspend fun login(email: String, password: String) {
+        val response = api.login(email.trim(), password)
+        startSession(response.user, response.tokens)
+    }
+
+    suspend fun register(email: String, password: String, displayName: String) {
+        val response = api.register(email.trim(), password, displayName.trim())
+        startSession(response.user, response.tokens)
+    }
+
+    suspend fun updateInterests(interests: List<String>) {
+        session.saveUser(api.updateMe(UserUpdate(interests = interests)))
+    }
+
+    /** Подтягивает профиль с сервера: роль или интересы могли измениться на другом устройстве. */
+    suspend fun refreshProfile() {
+        session.saveUser(api.me())
+    }
+
+    suspend fun logout() {
+        // Несинхронизированные правки пробуем отправить, пока токен ещё действует.
+        sync.syncNow()
+        withContext(Dispatchers.Default) { store.wipeUserData() }
+        session.clear()
+    }
+
+    private suspend fun startSession(user: User, tokens: com.tripplanner.model.TokenPair) {
+        // На устройстве могли остаться поездки предыдущего аккаунта.
+        withContext(Dispatchers.Default) { store.wipeUserData() }
+        session.saveTokens(tokens)
+        session.saveUser(user)
+        sync.requestSync()
+    }
+}

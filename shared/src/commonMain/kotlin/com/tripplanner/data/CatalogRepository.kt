@@ -1,0 +1,113 @@
+package com.tripplanner.data
+
+import com.tripplanner.model.AppJson
+import com.tripplanner.model.Category
+import com.tripplanner.model.City
+import com.tripplanner.model.GeoPoint
+import com.tripplanner.model.Pace
+import com.tripplanner.model.Place
+import com.tripplanner.model.PlacePage
+import com.tripplanner.model.Plan
+import com.tripplanner.model.PlanRequest
+import com.tripplanner.model.Route
+import com.tripplanner.model.RouteRequest
+import com.tripplanner.model.TravelProfile
+import kotlin.math.roundToLong
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.ListSerializer
+
+/**
+ * Каталог достопримечательностей, маршруты и рекомендации — всё, что считает сервер.
+ * Ответы сохраняются на устройстве, чтобы уже виденное открывалось без сети.
+ */
+class CatalogRepository(private val store: LocalStore, private val api: Api) {
+    private val io = Dispatchers.Default
+
+    /** Справочник категорий; без сети — последняя сохранённая копия. */
+    suspend fun categories(): List<Category> =
+        cachedList(KEY_CATEGORIES, ListSerializer(Category.serializer())) { api.categories() }
+
+    suspend fun cities(): List<City> = cachedList(KEY_CITIES, ListSerializer(City.serializer())) { api.cities() }
+
+    /** Поиск по каталогу. Работает только с сетью; найденные места попадают в локальный кэш. */
+    suspend fun search(
+        query: String?,
+        categories: Collection<String>,
+        city: String?,
+        limit: Int,
+        offset: Int,
+    ): PlacePage {
+        val page = api.places(query, categories, city, limit, offset)
+        withContext(io) { store.savePlaces(page.items) }
+        return page
+    }
+
+    /** Карточка места: свежая с сервера, а без сети — сохранённая ранее. */
+    suspend fun place(id: String): Place {
+        val cached = withContext(io) { store.place(id) }
+        return try {
+            api.place(id).also { fresh -> withContext(io) { store.savePlaces(listOf(fresh)) } }
+        } catch (e: NetworkException) {
+            cached ?: throw e
+        }
+    }
+
+    /**
+     * Маршрут через точки по порядку. Однажды построенный маршрут хранится на устройстве:
+     * те же точки дают тот же путь, поэтому повторно сервер не нужен — в том числе офлайн.
+     */
+    suspend fun route(profile: TravelProfile, points: List<GeoPoint>): Route {
+        val key = routeKey(profile, points)
+        val cached = withContext(io) { store.queries.selectRoute(key).executeAsOneOrNull() }
+            ?.let { runCatching { AppJson.decodeFromString(Route.serializer(), it) }.getOrNull() }
+        if (cached != null) return cached
+        val route = api.route(RouteRequest(profile.code, points))
+        // Приближённый маршрут (сервер остался без маршрутизатора) не запоминаем:
+        // в следующий раз нужен настоящий.
+        if (!route.approximate) {
+            withContext(io) { store.queries.upsertRoute(key, AppJson.encodeToString(Route.serializer(), route)) }
+        }
+        return route
+    }
+
+    suspend fun plan(
+        start: GeoPoint,
+        days: Int,
+        interests: List<String>,
+        profile: TravelProfile,
+        pace: Pace,
+    ): Plan = api.plan(
+        PlanRequest(
+            start = start,
+            days = days,
+            interests = interests,
+            profile = profile.code,
+            pace = pace.code,
+            dayStart = "10:00:00",
+        ),
+    )
+
+    private suspend fun <T> cachedList(
+        key: String,
+        serializer: kotlinx.serialization.KSerializer<List<T>>,
+        fetch: suspend () -> List<T>,
+    ): List<T> = try {
+        fetch().also { fresh ->
+            withContext(io) { store.putValue(key, AppJson.encodeToString(serializer, fresh)) }
+        }
+    } catch (e: NetworkException) {
+        val cached = withContext(io) { store.value(key) }
+            ?.let { runCatching { AppJson.decodeFromString(serializer, it) }.getOrNull() }
+        cached ?: throw e
+    }
+
+    private companion object {
+        const val KEY_CATEGORIES = "categories"
+        const val KEY_CITIES = "cities"
+    }
+}
+
+/** Ключ кэша маршрута. Координаты округляются до ~1 м, как и на сервере. */
+fun routeKey(profile: TravelProfile, points: List<GeoPoint>): String =
+    profile.code + "|" + points.joinToString(";") { "${(it.lat * 1e5).roundToLong()},${(it.lon * 1e5).roundToLong()}" }
