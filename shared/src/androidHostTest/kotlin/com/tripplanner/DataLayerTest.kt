@@ -10,7 +10,7 @@ import com.tripplanner.data.SessionStore
 import com.tripplanner.data.SyncManager
 import com.tripplanner.data.TripRepository
 import com.tripplanner.data.createHttpClient
-import com.tripplanner.data.toModel
+import com.tripplanner.data.RowKind
 import com.tripplanner.db.AppDatabase
 import com.tripplanner.model.AppJson
 import com.tripplanner.model.Place
@@ -21,6 +21,7 @@ import com.tripplanner.model.SyncRejection
 import com.tripplanner.model.SyncRequest
 import com.tripplanner.model.SyncResponse
 import com.tripplanner.model.TokenPair
+import com.tripplanner.model.TravelProfile
 import com.tripplanner.model.Trip
 import com.tripplanner.model.User
 import io.ktor.client.engine.mock.MockEngine
@@ -43,6 +44,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalTime
 
 /**
  * Слой данных на настоящем SQLite (в памяти) и с сервером-заглушкой:
@@ -153,9 +155,7 @@ class DataLayerTest {
         assertEquals("Купить билеты", sent.notes.single().text)
 
         // Подтверждённые строки больше не считаются изменёнными, курсор сохранён.
-        assertTrue(env.store.queries.dirtyTrips(10).executeAsList().isEmpty())
-        assertTrue(env.store.queries.dirtyItems(10).executeAsList().isEmpty())
-        assertTrue(env.store.queries.dirtyNotes(10).executeAsList().isEmpty())
+        assertFalse(env.store.hasDirty())
         assertEquals("42", env.store.value("sync_cursor"))
 
         // Следующая синхронизация ничего не отправляет и продолжает с сохранённого курсора.
@@ -166,7 +166,10 @@ class DataLayerTest {
 
     @Test
     fun serverChangesAndDeletionsAreApplied() = runTest {
-        val remote = Trip("trip-r", "С другого устройства", startDate = "2027-06-01", endDate = "2027-06-02", updatedAt = "t1")
+        val remote = Trip(
+            "trip-r", "С другого устройства",
+            startDate = LocalDate(2027, 6, 1), endDate = LocalDate(2027, 6, 2), updatedAt = "t1",
+        )
         var response = SyncResponse(5, listOf(remote), emptyList(), emptyList(), listOf(museum), emptyList())
         val env = Env { response }
 
@@ -179,7 +182,7 @@ class DataLayerTest {
         response = SyncResponse(6, listOf(remote.copy(deletedAt = "t2", updatedAt = "t2")), emptyList(), emptyList(), emptyList(), emptyList())
         env.sync.syncNow()
         assertTrue(env.trips.observeTrips().first().isEmpty())
-        assertNull(env.store.queries.selectTrip("trip-r").executeAsOneOrNull())
+        assertNull(env.store.trip("trip-r"))
     }
 
     @Test
@@ -195,9 +198,9 @@ class DataLayerTest {
         val tripId = env.trips.saveTrip(null, "Моя версия", null, start, start)
         env.sync.syncNow()
 
-        val local = env.store.queries.selectTrip(tripId).executeAsOne()
-        assertEquals("Версия сервера", local.title)
-        assertEquals(0, local.dirty)
+        assertEquals("Версия сервера", env.store.trip(tripId)?.title)
+        // Строка подтверждена сервером: неотправленной правки за ней не числится.
+        assertNull(env.store.pendingStamp(RowKind.Trip, tripId))
     }
 
     @Test
@@ -209,7 +212,7 @@ class DataLayerTest {
             if (first) {
                 first = false
                 // Пока запрос «в пути», пользователь снова меняет поездку.
-                val row = env.store.queries.selectTrip(tripId).executeAsOne().toModel()
+                val row = env.store.trip(tripId)!!
                 env.store.upsert(row.copy(title = "Правка во время синхронизации", updatedAt = "later"), dirty = true)
             }
             echoServer()(request)
@@ -219,12 +222,12 @@ class DataLayerTest {
         env.sync.syncNow()
 
         // Ответ сервера со старым названием не затёр свежую правку, и она ушла следующим запросом.
-        assertEquals("Правка во время синхронизации", env.store.queries.selectTrip(tripId).executeAsOne().title)
+        assertEquals("Правка во время синхронизации", env.store.trip(tripId)?.title)
         assertEquals(
             listOf("Исходное название", "Правка во время синхронизации"),
             env.requests.map { it.trips.single().title },
         )
-        assertTrue(env.store.queries.dirtyTrips(10).executeAsList().isEmpty())
+        assertFalse(env.store.hasDirty())
     }
 
     @Test
@@ -254,7 +257,7 @@ class DataLayerTest {
 
         assertNotNull(env.sync.state.value.error)
         assertFalse(env.sync.state.value.running)
-        assertEquals(1, env.store.queries.dirtyTrips(10).executeAsList().size)
+        assertEquals(1, env.store.dirtyTrips(10).size)
         assertNull(env.store.value("sync_cursor"))
     }
 
@@ -313,20 +316,20 @@ class DataLayerTest {
         env.sync.syncNow()
         assertNotNull(env.requests.last().trips.single().deletedAt)
         // После подтверждения сервером строка удаляется с устройства окончательно.
-        assertNull(env.store.queries.selectTrip(tripId).executeAsOneOrNull())
+        assertNull(env.store.trip(tripId))
     }
 
     @Test
     fun planBecomesEditableTrip() = runTest {
         val env = Env(server = echoServer())
         val plan = Plan(
-            profile = "foot",
+            profile = TravelProfile.Foot,
             days = listOf(
                 PlanDay(
                     0,
                     listOf(
-                        PlanStop(museum, "10:00:00", 90, 500.0, 400.0),
-                        PlanStop(gate, "12:00:00", 20, 900.0, 700.0),
+                        PlanStop(museum, LocalTime(10, 0), 90, 500.0, 400.0),
+                        PlanStop(gate, LocalTime(12, 0), 20, 900.0, 700.0),
                     ),
                     distanceM = 1400.0, durationMin = 200,
                 ),
@@ -338,8 +341,8 @@ class DataLayerTest {
 
         val items = env.trips.observeItems(tripId).first()
         assertEquals(listOf("Музей янтаря", "Королевские ворота"), items.map { it.place?.name })
-        assertEquals(listOf("10:00:00", "12:00:00"), items.map { it.item.startTime })
-        assertEquals("2027-05-02", env.trips.observeTrip(tripId).first()?.endDate)
+        assertEquals(listOf(LocalTime(10, 0), LocalTime(12, 0)), items.map { it.item.startTime })
+        assertEquals(LocalDate(2027, 5, 2), env.trips.observeTrip(tripId).first()?.endDate)
     }
 
     @Test

@@ -16,6 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalTime
 
 class FormattingTest {
     @Test
@@ -53,7 +54,8 @@ class FormattingTest {
         assertEquals("45 мин", formatDuration(45))
         assertEquals("2 ч", formatDuration(120))
         assertEquals("1 ч 30 мин", formatDuration(90))
-        assertEquals("10:30", formatTime("10:30:00"))
+        assertEquals("10:30", formatTime(LocalTime(10, 30)))
+        assertEquals("09:05", formatTime(LocalTime(9, 5, 40)))
     }
 
     @Test

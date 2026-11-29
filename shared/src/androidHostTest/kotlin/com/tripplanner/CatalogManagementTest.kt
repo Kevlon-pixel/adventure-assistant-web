@@ -16,7 +16,7 @@ import com.tripplanner.model.GeoPoint
 import com.tripplanner.model.TokenPair
 import com.tripplanner.model.User
 import com.tripplanner.ui.formatCoordinates
-import com.tripplanner.ui.placeDraft
+import com.tripplanner.ui.PlaceForm
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -73,7 +73,7 @@ class CatalogManagementTest {
 
     private val museum = Category(id = 2, slug = "museum", name = "Музеи", defaultVisitMin = 90)
 
-    private fun draft(visitMinutes: String = "", description: String = "", imageUrl: String? = null) = placeDraft(
+    private fun draft(visitMinutes: String = "", description: String = "", imageUrl: String? = null) = PlaceForm(
         name = "  Музей янтаря ",
         category = museum,
         point = GeoPoint(54.7220, 20.5235),
@@ -88,7 +88,7 @@ class CatalogManagementTest {
         popularity = 0.7049999f,
         imageUrl = imageUrl,
         published = false,
-    )
+    ).toDraft()!!
 
     @Test
     fun editedPlaceIsSentWholeAndEmptyFieldsAreCleared() = runTest {

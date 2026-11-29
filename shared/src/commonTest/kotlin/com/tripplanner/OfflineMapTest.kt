@@ -5,11 +5,11 @@ import com.tripplanner.data.OFFLINE_MAX_ZOOM
 import com.tripplanner.data.OFFLINE_TILE_BUDGET
 import com.tripplanner.data.boundsOf
 import com.tripplanner.data.downloadFraction
-import com.tripplanner.data.isIdeographGlyphs
 import com.tripplanner.data.offlineMaxZoom
 import com.tripplanner.data.pyramidTileCount
 import com.tripplanner.data.tileCount
 import com.tripplanner.data.withMargin
+import com.tripplanner.map.isIdeographGlyphs
 import com.tripplanner.model.GeoPoint
 import com.tripplanner.ui.formatBytes
 import kotlin.test.Test

@@ -4,24 +4,33 @@ import com.russhwolf.settings.MapSettings
 import com.tripplanner.data.Api
 import com.tripplanner.data.ApiException
 import com.tripplanner.data.SessionStore
+import com.tripplanner.data.createHttpClient
+import com.tripplanner.data.createImageHttpClient
 import com.tripplanner.data.newId
 import com.tripplanner.data.nowIso
 import com.tripplanner.model.GeoPoint
+import com.tripplanner.model.Pace
 import com.tripplanner.model.PlanRequest
 import com.tripplanner.model.RouteRequest
 import com.tripplanner.model.SyncRequest
+import com.tripplanner.model.TravelProfile
 import com.tripplanner.model.Trip
 import com.tripplanner.model.TripItem
 import com.tripplanner.model.TripNote
 import com.tripplanner.model.UserUpdate
+import io.ktor.client.request.get
+import io.ktor.http.HttpStatusCode
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalTime
 
 /**
  * Контрактный тест: клиент приложения против настоящего запущенного сервера с загруженным
@@ -64,10 +73,10 @@ class ServerContractTest {
         assertTrue(place.visitDurationMin > 0)
 
         // Синхронизация: отправленное возвращается без потерь
-        val trip = Trip(newId(), "Контрактная поездка", "Описание", "2027-05-01", "2027-05-02", updatedAt = nowIso())
+        val trip = Trip(newId(), "Контрактная поездка", "Описание", LocalDate(2027, 5, 1), LocalDate(2027, 5, 2), updatedAt = nowIso())
         val item = TripItem(
             newId(), trip.id, placeId = place.id, dayIndex = 1, position = 0,
-            startTime = "10:30:00", durationMin = 45, updatedAt = nowIso(),
+            startTime = LocalTime(10, 30), durationMin = 45, updatedAt = nowIso(),
         )
         val note = TripNote(newId(), trip.id, itemId = item.id, text = "Заметка", createdAt = nowIso(), updatedAt = nowIso())
         val synced = api.sync(SyncRequest(0, listOf(trip), listOf(item), listOf(note)))
@@ -90,6 +99,9 @@ class ServerContractTest {
         val withPhoto = note.copy(photos = listOf(photoUrl), updatedAt = nowIso())
         val resynced = api.sync(SyncRequest(synced.cursor, emptyList(), emptyList(), listOf(withPhoto)))
         assertEquals(listOf(photoUrl), resynced.notes.single().photos)
+        // Изображение отдаётся только вошедшему: загрузчик картинок ходит за ним с токеном.
+        assertEquals(HttpStatusCode.OK, createImageHttpClient(session, api).get(url + photoUrl).status)
+        assertEquals(HttpStatusCode.Unauthorized, createHttpClient().get(url + photoUrl).status)
 
         // Устройство для напоминаний: регистрация и снятие с регистрации
         api.registerDevice("contract-device-token", "android", "Europe/Kaliningrad")
@@ -99,17 +111,22 @@ class ServerContractTest {
 
         // Маршрут и рекомендации
         val start = GeoPoint(city.lat, city.lon)
-        val route = api.route(RouteRequest("foot", listOf(start, GeoPoint(place.lat, place.lon))))
+        val route = api.route(RouteRequest(TravelProfile.Foot, listOf(start, GeoPoint(place.lat, place.lon))))
         assertTrue(route.geometry.coordinates.size >= 2 && route.legs.size == 1 && route.distanceM > 0)
-        val plan = api.plan(PlanRequest(start, days = 2, interests = listOf("museum"), profile = "foot", pace = "normal", dayStart = "10:00:00"))
+        val plan = api.plan(PlanRequest(start, days = 2, interests = listOf("museum"), profile = TravelProfile.Foot, pace = Pace.Normal, dayStart = LocalTime(10, 0)))
         assertEquals(listOf(0, 1), plan.days.map { it.dayIndex })
         assertTrue(plan.days.first().stops.isNotEmpty())
-        assertTrue(plan.days.first().stops.first().startTime >= "10:00:00")
+        assertTrue(plan.days.first().stops.first().startTime >= LocalTime(10, 0))
 
         // Ошибки сервера доходят с кодом и текстом
         val error = assertFailsWith<ApiException> { api.login(email, "wrong-password") }
         assertEquals(401, error.status)
         assertEquals("Invalid email or password", error.message)
+
+        // Выход завершает вход на сервере: токен обновления больше ничего не даёт.
+        assertTrue(api.refreshTokens())
+        api.logout(session.refreshToken!!)
+        assertFalse(api.refreshTokens())
     }
 
     private fun sampleJpeg(): ByteArray {

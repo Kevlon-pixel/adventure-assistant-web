@@ -189,6 +189,10 @@ class AdminTest {
         assertEquals("POST http://old-server/api/v1/sync", env.calls.first())
         assertTrue("Калининград" in env.bodies.first())
         assertTrue(env.calls.all { "old-server" in it }, env.calls.toString())
+        // Вход завершён и на прежнем сервере: его токен обновления больше не действует.
+        val logout = env.calls.indexOf("POST http://old-server/api/v1/auth/logout")
+        assertTrue(logout > 0, env.calls.toString())
+        assertEquals("""{"refresh_token":"refresh"}""", env.bodies[logout])
         // Сессия закрыта, данные прежнего сервера стёрты, адрес уже новый.
         assertNull(env.session.user.value)
         assertNull(env.session.accessToken)
