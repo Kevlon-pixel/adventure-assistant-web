@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Передний слой значка приложения: метка и пунктир маршрута. Файл создан scripts/make_icons.py — правится там. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#D5F2E7"
+        android:pathData="M32.85,69.91a1.9,1.9 0,1 0,3.8 0a1.9,1.9 0,1 0,-3.8 0zM35.86,75.52a1.9,1.9 0,1 0,3.8 0a1.9,1.9 0,1 0,-3.8 0zM40.95,79.31a1.9,1.9 0,1 0,3.8 0a1.9,1.9 0,1 0,-3.8 0zM47.2,80.33a1.9,1.9 0,1 0,3.8 0a1.9,1.9 0,1 0,-3.8 0zM53.26,78.43a1.9,1.9 0,1 0,3.8 0a1.9,1.9 0,1 0,-3.8 0zM29.8,61a4.2,4.2 0,1 0,8.4 0a4.2,4.2 0,1 0,-8.4 0z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2"
+        android:strokeLineJoin="round"
+        android:pathData="M61,73L72.72,48.63A13,13 0,1 0,49.28,48.63z" />
+    <path
+        android:fillColor="#D9622B"
+        android:pathData="M55.8,43a5.2,5.2 0,1 0,10.4 0a5.2,5.2 0,1 0,-10.4 0z" />
+</vector>
