@@ -1,0 +1,187 @@
+package com.tripplanner.ui
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonArray
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import org.maplibre.compose.camera.CameraFit
+import org.maplibre.compose.camera.CameraPosition
+import org.maplibre.compose.camera.CameraUpdate
+import org.maplibre.compose.expressions.dsl.asString
+import org.maplibre.compose.expressions.dsl.const
+import org.maplibre.compose.expressions.dsl.feature
+import org.maplibre.compose.expressions.value.LineCap
+import org.maplibre.compose.expressions.value.LineJoin
+import org.maplibre.compose.interaction.ClickResult
+import org.maplibre.compose.layers.CircleLayer
+import org.maplibre.compose.layers.LineLayer
+import org.maplibre.compose.layers.SymbolLayer
+import org.maplibre.compose.map.MaplibreMap
+import org.maplibre.compose.map.rememberMapState
+import org.maplibre.compose.sources.GeoJsonData
+import org.maplibre.compose.sources.rememberGeoJsonSource
+import org.maplibre.compose.style.BaseStyle
+import org.maplibre.compose.util.DpPadding
+import org.maplibre.spatialk.geojson.BoundingBox
+import org.maplibre.spatialk.geojson.Position
+
+/** Точка на карте. [label] рисуется внутри маркера — например, порядковый номер в маршруте. */
+data class MapMarker(val id: String, val lat: Double, val lon: Double, val label: String = "")
+
+// Векторная карта на данных OpenStreetMap; ключ доступа не нужен.
+private const val MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty"
+
+// Шрифт должен быть среди тех, что раздаёт сервер стиля карты.
+private val LABEL_FONT = listOf("Noto Sans Bold")
+
+/**
+ * Карта с маркерами и линией маршрута. Камера сама подстраивается так,
+ * чтобы всё показанное помещалось на экране.
+ *
+ * @param route линия маршрута как список пар [долгота, широта]
+ */
+@Composable
+fun PlannerMap(
+    markers: List<MapMarker>,
+    modifier: Modifier = Modifier,
+    route: List<List<Double>>? = null,
+    onMarkerClick: ((String) -> Unit)? = null,
+) {
+    val markerColor = MaterialTheme.colorScheme.primary
+    val routeColor = MaterialTheme.colorScheme.tertiary
+    val markersJson = remember(markers) { markersGeoJson(markers) }
+    val routeJson = remember(route) { route?.takeIf { it.size >= 2 }?.let(::lineGeoJson) }
+    val currentOnClick = rememberUpdatedState(onMarkerClick)
+
+    val first = markers.firstOrNull()
+    val state = rememberMapState(
+        baseStyle = BaseStyle.Uri(MAP_STYLE),
+        initialCameraPosition = CameraPosition(
+            center = Position(longitude = first?.lon ?: 0.0, latitude = first?.lat ?: 0.0),
+            zoom = if (first != null) 13.0 else 1.0,
+        ),
+    ) {
+        if (routeJson != null) {
+            val routeSource = rememberGeoJsonSource(GeoJsonData.JsonString(routeJson))
+            // Светлая подложка под линией отделяет маршрут от дорог того же цвета.
+            LineLayer(
+                id = "route-casing",
+                source = routeSource,
+                color = const(Color.White),
+                width = const(8.dp),
+                cap = const(LineCap.Round),
+                join = const(LineJoin.Round),
+            )
+            LineLayer(
+                id = "route",
+                source = routeSource,
+                color = const(routeColor),
+                width = const(5.dp),
+                cap = const(LineCap.Round),
+                join = const(LineJoin.Round),
+            )
+        }
+        val markerSource = rememberGeoJsonSource(GeoJsonData.JsonString(markersJson))
+        CircleLayer(
+            id = "markers",
+            source = markerSource,
+            radius = const(11.dp),
+            color = const(markerColor),
+            strokeColor = const(Color.White),
+            strokeWidth = const(2.dp),
+            hitPadding = 10.dp,
+            onClick = { features ->
+                val id = (features.firstOrNull()?.properties?.get("id") as? JsonPrimitive)?.content
+                val handler = currentOnClick.value
+                if (id != null && handler != null) {
+                    handler(id)
+                    ClickResult.Consume
+                } else {
+                    ClickResult.Pass
+                }
+            },
+        )
+        SymbolLayer(
+            id = "marker-labels",
+            source = markerSource,
+            textField = feature["label"].asString().cast(),
+            textFont = const(LABEL_FONT),
+            textSize = const(0.8.em),
+            textColor = const(Color.White),
+            textAllowOverlap = const(true),
+            textIgnorePlacement = const(true),
+        )
+    }
+
+    // Все точки, которые должны попасть в кадр: маркеры и изгибы маршрута.
+    val bounds = remember(markers, route) {
+        val lons = markers.map { it.lon } + route.orEmpty().map { it[0] }
+        val lats = markers.map { it.lat } + route.orEmpty().map { it[1] }
+        if (lons.isEmpty()) null else listOf(lons.min(), lats.min(), lons.max(), lats.max())
+    }
+    LaunchedEffect(state, bounds) {
+        val (west, south, east, north) = bounds ?: return@LaunchedEffect
+        if (west == east && south == north) {
+            state.animateCamera(CameraUpdate(center = Position(longitude = west, latitude = south), zoom = 14.0))
+        } else {
+            state.animateCameraToBounds(
+                boundingBox = BoundingBox(west = west, south = south, east = east, north = north),
+                // Снизу отступ больше: там поверх карты лежит строка с указанием источника данных.
+                fit = CameraFit(fitPadding = DpPadding(left = 48.dp, top = 56.dp, right = 48.dp, bottom = 80.dp)),
+            )
+        }
+    }
+
+    MaplibreMap(modifier = modifier, state = state)
+}
+
+private fun markersGeoJson(markers: List<MapMarker>): String = buildJsonObject {
+    put("type", "FeatureCollection")
+    putJsonArray("features") {
+        for (marker in markers) {
+            addJsonObject {
+                put("type", "Feature")
+                putJsonObject("geometry") {
+                    put("type", "Point")
+                    putJsonArray("coordinates") {
+                        add(marker.lon)
+                        add(marker.lat)
+                    }
+                }
+                putJsonObject("properties") {
+                    put("id", marker.id)
+                    put("label", marker.label)
+                }
+            }
+        }
+    }
+}.toString()
+
+private fun lineGeoJson(coordinates: List<List<Double>>): String = buildJsonObject {
+    put("type", "Feature")
+    putJsonObject("properties") {}
+    putJsonObject("geometry") {
+        put("type", "LineString")
+        putJsonArray("coordinates") {
+            for (point in coordinates) {
+                addJsonArray {
+                    add(point[0])
+                    add(point[1])
+                }
+            }
+        }
+    }
+}.toString()
