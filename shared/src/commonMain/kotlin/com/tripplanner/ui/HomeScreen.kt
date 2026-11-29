@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -33,16 +34,20 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -72,6 +77,7 @@ fun HomeScreen(
 ) {
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
     val tab = HomeTab.entries[tabIndex]
+    FirstRunNotificationPrompt()
     Scaffold(
         bottomBar = {
             NavigationBar {
@@ -102,6 +108,28 @@ fun HomeScreen(
                 HomeTab.Catalog -> CatalogTab(onOpenPlace)
                 HomeTab.Profile -> ProfileTab()
             }
+        }
+    }
+}
+
+/**
+ * При первом входе на устройстве один раз спрашивает разрешение на уведомления и,
+ * если его дали, включает напоминания. Дальше ими управляет переключатель в профиле.
+ */
+@Composable
+private fun FirstRunNotificationPrompt() {
+    val push = AppGraph.instance.push
+    val scope = rememberCoroutineScope()
+    val requestPermission = rememberNotificationPermissionRequest { granted ->
+        if (granted) scope.launch { runCatching { push.enable() } }
+    }
+    LaunchedEffect(Unit) {
+        if (push.available && !push.asked) {
+            push.asked = true
+            requestPermission()
+        } else {
+            // Напоминания уже включены: обновляем регистрацию — мог смениться часовой пояс.
+            runCatching { push.syncRegistration() }
         }
     }
 }
@@ -304,6 +332,28 @@ class ProfileViewModel : ViewModel() {
         viewModelScope.launch { graph.sync.syncNow() }
     }
 
+    // --- Уведомления ---
+
+    val pushAvailable: Boolean get() = graph.push.available
+    val pushEnabled = graph.push.enabled
+
+    /** true, пока устройство регистрируется на сервере или снимается с регистрации. */
+    var pushBusy by mutableStateOf(false)
+        private set
+
+    fun setPush(enabled: Boolean) {
+        viewModelScope.launch {
+            pushBusy = true
+            runCatching { if (enabled) graph.push.enable() else graph.push.disable() }
+                .onFailure { message = it.userMessage() }
+            pushBusy = false
+        }
+    }
+
+    fun onNotificationsDenied() {
+        message = "Уведомления запрещены. Разрешить их можно в настройках телефона"
+    }
+
     fun logout() {
         viewModelScope.launch { graph.auth.logout() }
     }
@@ -357,6 +407,29 @@ private fun ProfileTab(model: ProfileViewModel = viewModel { ProfileViewModel() 
                             )
                         }
                     }
+                }
+            }
+
+            // На платформе без push-уведомлений раздела нет.
+            if (model.pushAvailable) {
+                val pushEnabled by model.pushEnabled.collectAsStateWithLifecycle()
+                val requestPermission = rememberNotificationPermissionRequest { granted ->
+                    if (granted) model.setPush(true) else model.onNotificationsDenied()
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Напоминания", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Перед началом пунктов расписания, у которых задано время",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = pushEnabled,
+                        onCheckedChange = { wanted -> if (wanted) requestPermission() else model.setPush(false) },
+                        enabled = !model.pushBusy,
+                    )
                 }
             }
 

@@ -4,6 +4,7 @@ import com.tripplanner.model.AppJson
 import com.tripplanner.model.AuthResponse
 import com.tripplanner.model.Category
 import com.tripplanner.model.City
+import com.tripplanner.model.DeviceRegistration
 import com.tripplanner.model.LoginRequest
 import com.tripplanner.model.Place
 import com.tripplanner.model.PlacePage
@@ -124,6 +125,17 @@ class Api(private val session: SessionStore, private val http: HttpClient = crea
         )
     }.url
 
+    // --- Уведомления ---
+
+    /** Сообщает серверу токен устройства и его часовой пояс: туда пойдут напоминания. */
+    suspend fun registerDevice(token: String, platform: String, timezone: String) {
+        call<Unit>(HttpMethod.Put, "/devices") { json(DeviceRegistration(token, platform, timezone)) }
+    }
+
+    suspend fun unregisterDevice(token: String) {
+        call<Unit>(HttpMethod.Delete, "/devices") { parameter("token", token) }
+    }
+
     // --- Внутреннее ---
 
     // Параметр настройки запроса намеренно не называется build: у HttpRequestBuilder есть
@@ -227,6 +239,6 @@ fun createHttpClient(engine: HttpClientEngine? = null): HttpClient {
 
 /** Понятный пользователю текст ошибки для показа на экране. */
 fun Throwable.userMessage(): String = when (this) {
-    is ApiException, is NetworkException -> message ?: "Ошибка"
+    is ApiException, is NetworkException, is PushUnavailableException -> message ?: "Ошибка"
     else -> "Что-то пошло не так"
 }

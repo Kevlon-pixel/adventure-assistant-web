@@ -23,7 +23,8 @@ class AppGraph {
     val sync = SyncManager(store, api, session, photos, scope)
     val trips = TripRepository(store, sync, photos)
     val catalog = CatalogRepository(store, api)
-    val auth = AuthRepository(session, api, store, sync, photos)
+    val push = PushRepository(api, session)
+    val auth = AuthRepository(session, api, store, sync, photos, push)
 
     companion object {
         val instance: AppGraph by lazy { AppGraph() }
@@ -36,6 +37,7 @@ class AuthRepository(
     private val store: LocalStore,
     private val sync: SyncManager,
     private val photos: PhotoStore,
+    private val push: PushRepository,
 ) {
     suspend fun login(email: String, password: String) {
         val response = api.login(email.trim(), password)
@@ -59,6 +61,8 @@ class AuthRepository(
     suspend fun logout() {
         // Несинхронизированные правки пробуем отправить, пока токен ещё действует.
         sync.syncNow()
+        // Пока токен доступа ещё действует, просим сервер не слать сюда напоминания.
+        push.unregister()
         wipeUserData()
         session.clear()
     }
@@ -69,6 +73,8 @@ class AuthRepository(
         session.saveTokens(tokens)
         session.saveUser(user)
         sync.requestSync()
+        // Если напоминания были включены на этом устройстве, подключаем их новому пользователю.
+        runCatching { push.syncRegistration() }
     }
 
     /** Стирает личные данные: поездки и ещё не загруженные фотографии. */

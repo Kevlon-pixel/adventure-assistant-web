@@ -14,4 +14,6 @@ object AndroidContext {
 // На реальном телефоне адрес сервера задаётся на экране входа.
 actual val defaultServerUrl: String = "http://10.0.2.2:8000"
 
+actual val pushPlatformName: String = "android"
+
 actual fun createSqlDriver(): SqlDriver = AndroidSqliteDriver(AppDatabase.Schema, AndroidContext.app, DATABASE_NAME)
