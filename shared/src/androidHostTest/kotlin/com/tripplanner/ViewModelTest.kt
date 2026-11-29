@@ -182,19 +182,41 @@ class ViewModelTest {
     }
 
     @Test
-    fun loginFormStartsCleanOnNewServerAfterSwitch() = runTest(dispatcher) {
+    fun serverAddressAppliesAtOnceWithoutSignIn() = runTest(dispatcher) {
         val env = Env { _, _ -> null }
         val model = AuthViewModel(env.auth, env.session)
-        model.edit { copy(email = "anna@example.com", password = "secret-password", editingServer = true) }
+        // Гостю вход перенесёт поездки с устройства — экран об этом предупреждает.
+        assertTrue(model.state.value.adoptsGuestData)
 
-        // Пока пользователь был в приложении, сервер сменили в панели администратора.
-        env.session.serverUrl = "https://test.example.org"
-        model.onShown()
+        model.edit { copy(serverDraft = "192.168.1.10:8000") }
+        assertFalse(model.state.value.canSaveServer)
+        model.edit { copy(serverDraft = " https://test.example.org/ ") }
+        model.saveServer()
 
-        val state = model.state.value
+        val state = model.await { it.serverDraft == null }
         assertEquals("https://test.example.org", state.serverUrl)
-        assertEquals("", state.email + state.password)
-        assertFalse(state.editingServer)
+        // Каталог и маршруты гостя идут уже с нового сервера.
+        assertEquals("https://test.example.org", env.session.serverUrl)
+        assertFalse(state.done)
+    }
+
+    @Test
+    fun successfulSignInClosesTheScreen() = runTest(dispatcher) {
+        val env = Env { call, _ ->
+            if (call.startsWith("POST /auth/login")) {
+                ok to """{"user":{"id":"user-1","email":"anna@example.com","display_name":"Анна","role":"user",
+                    "interests":[]},"tokens":{"access_token":"access","refresh_token":"refresh"}}"""
+            } else {
+                null
+            }
+        }
+        val model = AuthViewModel(env.auth, env.session)
+        model.edit { copy(email = "anna@example.com", password = "secret-password") }
+
+        model.submit()
+
+        assertTrue(model.await { it.done }.done)
+        assertEquals("user-1", env.session.user.value?.id)
     }
 
     @Test
@@ -459,7 +481,7 @@ class ViewModelTest {
                 else -> null
             }
         }.apply { signIn() }
-        val model = PlanViewModel(env.catalog, env.trips, env.session, startDate = LocalDate(2027, 5, 1))
+        val model = PlanViewModel(env.catalog, env.trips, env.auth.currentInterests, startDate = LocalDate(2027, 5, 1))
         val ready = model.await { it.options.value != null }
         assertEquals("Калининград", ready.city?.name)
         assertFalse(ready.canSave)

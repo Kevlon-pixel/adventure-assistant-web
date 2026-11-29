@@ -60,6 +60,30 @@ class PushRepositoryTest {
         assertEquals("token-1", sent.token)
         assertEquals("android", sent.platform)
         assertTrue(sent.timezone.isNotBlank())
+        // Пока срок не выбран, устройство просит напоминать за полчаса.
+        assertEquals(30, sent.reminderLeadMin)
+    }
+
+    @Test
+    fun chosenLeadTimeIsSentToServerAndKept() = runTest {
+        var online = true
+        val env = Env(online = { online })
+        // Напоминания выключены — серверу сообщать нечего, срок просто запоминается.
+        env.push.setLead(60)
+        assertTrue(env.registered.isEmpty())
+
+        env.push.enable()
+        assertEquals(60, env.registered.single().reminderLeadMin)
+
+        env.push.setLead(120)
+        assertEquals(120, env.registered.last().reminderLeadMin)
+        assertEquals(120, env.push.leadMin.value)
+
+        // Сервер недоступен: срок остаётся прежним — тем, по которому он действительно напомнит.
+        online = false
+        assertFailsWith<Exception> { env.push.setLead(15) }
+        assertEquals(120, env.push.leadMin.value)
+        assertEquals(120, PushRepository(Api(env.session), env.session, env.settings).leadMin.value)
     }
 
     @Test

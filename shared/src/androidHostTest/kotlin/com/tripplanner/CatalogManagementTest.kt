@@ -160,7 +160,7 @@ class CatalogManagementTest {
         val env = Env()
 
         env.catalog.deletePlace("place-1")
-        env.catalog.createCategory(CategoryCreate("lighthouse", "Маяки", 30))
+        env.catalog.createCategory(CategoryCreate("lighthouse", "Маяки", 30, "nature"))
         env.catalog.deleteCategory(7)
 
         assertEquals(
@@ -168,6 +168,7 @@ class CatalogManagementTest {
             env.calls.map { "${it.method.value} ${it.path}" },
         )
         assertEquals(JsonPrimitive(30), env.calls[1].body!!["default_visit_min"])
+        assertEquals(JsonPrimitive("nature"), env.calls[1].body!!["group"])
     }
 
     @Test

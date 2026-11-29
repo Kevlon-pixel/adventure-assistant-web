@@ -8,6 +8,7 @@ import com.tripplanner.data.createHttpClient
 import com.tripplanner.data.createImageHttpClient
 import com.tripplanner.data.newId
 import com.tripplanner.data.nowIso
+import com.tripplanner.model.CategoryGroup
 import com.tripplanner.model.GeoPoint
 import com.tripplanner.model.Pace
 import com.tripplanner.model.PlanRequest
@@ -53,6 +54,18 @@ class ServerContractTest {
         val session = SessionStore(MapSettings()).apply { this.serverUrl = url }
         val api = Api(session)
 
+        // Гость: без входа доступны каталог, маршрут и подбор плана — поездки он ведёт на устройстве.
+        val guestCity = api.cities().first()
+        val guestStart = GeoPoint(guestCity.lat, guestCity.lon)
+        val guestPlan = api.plan(
+            PlanRequest(guestStart, days = 1, interests = listOf("museum"), profile = TravelProfile.Foot, pace = Pace.Normal, dayStart = LocalTime(10, 0)),
+        )
+        val guestStop = guestPlan.days.single().stops.first().place
+        val guestRoute = api.route(RouteRequest(TravelProfile.Foot, listOf(guestStart, GeoPoint(guestStop.lat, guestStop.lon))))
+        assertTrue(guestRoute.distanceM > 0)
+        // Остальное требует входа; отказ не должен считаться истёкшей сессией другого пользователя.
+        assertEquals(401, assertFailsWith<ApiException> { api.me() }.status)
+
         // Регистрация и профиль
         val email = "contract-${System.currentTimeMillis()}@example.com"
         val auth = api.register(email, "contract-test-1", "Контракт")
@@ -63,6 +76,9 @@ class ServerContractTest {
 
         // Каталог
         assertTrue(api.categories().any { it.slug == "museum" && it.defaultVisitMin > 0 })
+        // У категорий есть группа, знакомая приложению: по группам делится список интересов.
+        assertEquals(CategoryGroup.Culture, api.categories().first { it.slug == "museum" }.knownGroup)
+        assertTrue(api.categories().none { it.group.isBlank() })
         val city = api.cities().first()
         assertTrue(city.placesCount > 0)
         val page = api.places(query = "музей", categories = listOf("museum"), city = null, limit = 5, offset = 0)
@@ -104,10 +120,12 @@ class ServerContractTest {
         assertEquals(HttpStatusCode.Unauthorized, createHttpClient().get(url + photoUrl).status)
 
         // Устройство для напоминаний: регистрация и снятие с регистрации
-        api.registerDevice("contract-device-token", "android", "Europe/Kaliningrad")
-        api.registerDevice("contract-device-token", "android", "Europe/Moscow")
+        api.registerDevice("contract-device-token", "android", "Europe/Kaliningrad", reminderLeadMin = 30)
+        api.registerDevice("contract-device-token", "android", "Europe/Moscow", reminderLeadMin = 120)
         api.unregisterDevice("contract-device-token")
-        assertEquals(422, assertFailsWith<ApiException> { api.registerDevice("t", "android", "Mars/Olympus") }.status)
+        assertEquals(422, assertFailsWith<ApiException> { api.registerDevice("t", "android", "Mars/Olympus", 30) }.status)
+        // Срок напоминания сервер принимает в разумных пределах.
+        assertEquals(422, assertFailsWith<ApiException> { api.registerDevice("t", "android", "Europe/Moscow", 1) }.status)
 
         // Маршрут и рекомендации
         val start = GeoPoint(city.lat, city.lon)
