@@ -8,6 +8,7 @@ import com.tripplanner.data.downloadFraction
 import com.tripplanner.data.offlineMaxZoom
 import com.tripplanner.data.pyramidTileCount
 import com.tripplanner.data.tileCount
+import com.tripplanner.data.toBbox
 import com.tripplanner.data.withMargin
 import com.tripplanner.map.isIdeographGlyphs
 import com.tripplanner.model.GeoPoint
@@ -30,6 +31,19 @@ class OfflineMapTest {
         assertEquals(
             MapArea(west = 20.4750, south = 54.7065, east = 20.5235, north = 54.9590),
             boundsOf(listOf(cathedral, amberMuseum, zelenogradsk)),
+        )
+    }
+
+    @Test
+    fun areaIsWrittenTheWayServerReadsIt() {
+        // Запад, юг, восток, север; малые и отрицательные значения — без «1.0E-5» и «-0».
+        assertEquals(
+            "20.400000,54.600000,20.600000,54.800000",
+            MapArea(west = 20.4, south = 54.6, east = 20.6, north = 54.8).toBbox(),
+        )
+        assertEquals(
+            "-0.000010,-33.868800,0.000000,0.000001",
+            MapArea(west = -0.00001, south = -33.8688, east = -0.0000001, north = 0.000001).toBbox(),
         )
     }
 

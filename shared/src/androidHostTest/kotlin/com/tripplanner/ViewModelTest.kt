@@ -8,8 +8,8 @@ import com.tripplanner.data.AuthRepository
 import com.tripplanner.data.CatalogRepository
 import com.tripplanner.data.LocalStore
 import com.tripplanner.data.MapArea
-import com.tripplanner.data.OfflineMapState
 import com.tripplanner.data.MapStyle
+import com.tripplanner.data.OfflineMapState
 import com.tripplanner.data.OfflineMaps
 import com.tripplanner.data.PhotoStore
 import com.tripplanner.data.PushRepository
@@ -29,6 +29,8 @@ import com.tripplanner.res.error_own_role
 import com.tripplanner.res.error_wrong_credentials
 import com.tripplanner.ui.AuthViewModel
 import com.tripplanner.ui.CatalogViewModel
+import com.tripplanner.ui.MapCamera
+import com.tripplanner.ui.MapViewModel
 import com.tripplanner.ui.PlaceEditViewModel
 import com.tripplanner.ui.PlanViewModel
 import com.tripplanner.ui.RouteState
@@ -309,6 +311,119 @@ class ViewModelTest {
     }
 
     // --- Каталог ---
+
+    // --- Карта ---
+
+    @Test
+    fun mapShowsPlacesOfTheVisibleArea() = runTest(dispatcher) {
+        val env = Env { call, _ ->
+            when {
+                call.startsWith("GET /categories") -> ok to categories
+                call.startsWith("GET /cities") -> ok to cities
+                "categories=museum" in call ->
+                    ok to """{"items":[${place("p-1", "Музей янтаря")},${place("p-2", "Музей океана")}],"total":2}"""
+                call.startsWith("GET /places") -> ok to """{"items":[${place("p-1", "Музей янтаря")}],"total":320}"""
+                else -> null
+            }
+        }
+        val model = MapViewModel(env.catalog)
+
+        // Карта открывается над самым насыщенным городом; мест не спрашивает, пока не показана.
+        val opened = model.await { it.camera.value != null }
+        assertEquals(GeoPoint(54.71, 20.51), opened.camera.value!!.center)
+        fun placeCalls() = env.calls.filter { it.startsWith("GET /places") }.map { it.replace("%2C", ",") }
+        assertTrue(placeCalls().isEmpty())
+
+        val area = MapArea(west = 20.4, south = 54.6, east = 20.6, north = 54.8)
+        model.onMove(GeoPoint(54.7, 20.5), 13.0, area)
+        // Карту двигают рывками — запрос уходит, когда она постояла на месте.
+        runCurrent()
+        assertTrue(placeCalls().isEmpty())
+        advanceTimeBy(MapViewModel.MOVE_DEBOUNCE_MS + 50)
+        val shown = model.await { it.places.isNotEmpty() }
+        assertTrue("bbox=20.400000,54.600000,20.600000,54.800000" in placeCalls().single(), placeCalls().single())
+        assertTrue("limit=${MapViewModel.LIMIT}" in placeCalls().single())
+        // Мест на участке больше, чем показано, — экран подскажет приблизить карту.
+        assertTrue(shown.partial)
+        // Положение запомнено: с него карта откроется при возврате на вкладку.
+        assertEquals(MapCamera(GeoPoint(54.7, 20.5), 13.0), shown.camera.value)
+
+        // Карта не сдвинулась — сервер не дёргается.
+        model.onMove(GeoPoint(54.7, 20.5), 13.0, area)
+        advanceTimeBy(MapViewModel.MOVE_DEBOUNCE_MS + 50)
+        assertEquals(1, placeCalls().size)
+
+        // Фильтр применяется к тому же участку сразу, без паузы.
+        model.toggleCategory("museum")
+        val filtered = model.await { it.places.size == 2 }
+        assertTrue("categories=museum" in placeCalls().last() && "bbox=" in placeCalls().last())
+        assertFalse(filtered.partial)
+    }
+
+    @Test
+    fun mapReportsLoadFailureOnceNotOnEveryMove() = runTest(dispatcher) {
+        var online = true
+        val env = Env { call, _ ->
+            when {
+                call.startsWith("GET /cities") -> ok to cities
+                !online -> null
+                call.startsWith("GET /places") -> ok to """{"items":[${place("p-1", "Музей янтаря")}],"total":1}"""
+                else -> null
+            }
+        }
+        val model = MapViewModel(env.catalog)
+        model.await { it.camera.value != null }
+        model.onMove(GeoPoint(54.7, 20.5), 13.0, MapArea(20.4, 54.6, 20.6, 54.8))
+        advanceTimeBy(MapViewModel.MOVE_DEBOUNCE_MS + 50)
+        model.await { it.places.isNotEmpty() }
+
+        online = false
+        model.onMove(GeoPoint(54.8, 20.5), 13.0, MapArea(20.4, 54.7, 20.6, 54.9))
+        advanceTimeBy(MapViewModel.MOVE_DEBOUNCE_MS + 50)
+        val failed = model.await { it.message != null }
+        // Уже показанные места остаются на карте.
+        assertEquals(1, failed.places.size)
+        model.messageShown()
+
+        // Следующий сдвиг без сети о том же сбое не напоминает.
+        model.onMove(GeoPoint(54.9, 20.5), 13.0, MapArea(20.4, 54.8, 20.6, 55.0))
+        advanceTimeBy(MapViewModel.MOVE_DEBOUNCE_MS + 50)
+        runCurrent()
+        assertNull(model.state.value.message)
+    }
+
+    @Test
+    fun categoryFilterIsAppliedAndReset() = runTest(dispatcher) {
+        val env = Env { call, _ ->
+            when {
+                call.startsWith("GET /categories") -> ok to categories
+                call.startsWith("GET /places") -> ok to """{"items":[${place("p-1", "Музей янтаря")}],"total":1}"""
+                else -> null
+            }
+        }
+        val model = CatalogViewModel(env.catalog, env.trips)
+        model.await { !it.places.loading }
+
+        model.toggleCategory("museum")
+        model.toggleCategory("park")
+        runCurrent()
+        model.await { !it.places.loading }
+        // Выбранные категории уходят в запрос; выдача перечитывается сразу, без паузы поиска.
+        val filtered = env.calls.last()
+        assertTrue("museum" in filtered && "park" in filtered, filtered)
+
+        // «Сбросить» снимает все фильтры одним запросом.
+        val before = env.calls.size
+        model.clearCategories()
+        runCurrent()
+        val reset = model.await { !it.places.loading }
+        assertTrue(reset.selected.isEmpty())
+        assertEquals(1, env.calls.size - before)
+        assertFalse("categories=" in env.calls.last())
+        // Сбрасывать нечего — сервер не дёргается.
+        model.clearCategories()
+        assertEquals(1, env.calls.size - before)
+    }
 
     @Test
     fun catalogSearchIsDebouncedAndPaged() = runTest(dispatcher) {

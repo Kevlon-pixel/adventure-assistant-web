@@ -6,9 +6,12 @@ import com.tripplanner.model.TravelProfile
 import com.tripplanner.ui.formatDateRange
 import com.tripplanner.ui.formatDistance
 import com.tripplanner.ui.formatDuration
+import com.tripplanner.ui.formatOpeningHours
 import com.tripplanner.ui.formatTime
+import com.tripplanner.ui.phoneUri
 import com.tripplanner.ui.pickerMillisToDate
 import com.tripplanner.ui.placesCount
+import com.tripplanner.ui.splitPhones
 import com.tripplanner.ui.toPickerMillis
 import com.tripplanner.ui.tripDays
 import com.tripplanner.ui.weekdayDayMonth
@@ -85,5 +88,40 @@ class FormattingTest {
         assertEquals(key, routeKey(TravelProfile.Foot, listOf(GeoPoint(54.706501, 20.512001), b)))
         assertNotEquals(key, routeKey(TravelProfile.Car, listOf(a, b)))
         assertNotEquals(key, routeKey(TravelProfile.Foot, listOf(b, a)))
+    }
+
+    @Test
+    fun openingHoursAreReadableInRussian() {
+        assertEquals(listOf("Вт–вс 10:00–18:00"), formatOpeningHours("Tu-Su 10:00-18:00"))
+        assertEquals(listOf("Круглосуточно"), formatOpeningHours("24/7"))
+        // Правило без дней недели действует каждый день.
+        assertEquals(listOf("Ежедневно 10:00–21:00"), formatOpeningHours("10:00-21:00"))
+        assertEquals(listOf("Ежедневно 08:00–20:00"), formatOpeningHours("Mo-Su 08:00-20:00"))
+        // Каждое правило — своей строкой; выходные, перечисления и праздники переведены.
+        assertEquals(
+            listOf("Пн выходной", "Вт, ср, пт–вс 10:00–19:00", "Чт 10:00–21:00"),
+            formatOpeningHours("Mo off; Tu,We,Fr-Su 10:00-19:00; Th 10:00-21:00"),
+        )
+        assertEquals(
+            listOf("Пн–пт 11:00–21:00", "Праздники 10:00–21:00"),
+            formatOpeningHours("Mo-Fr 11:00-21:00; PH 10:00-21:00"),
+        )
+        // Сезонные часы и работа без перерыва.
+        assertEquals(
+            listOf("Сен–май: ежедневно 10:00–17:00", "Июн–авг: ежедневно 10:00–18:00"),
+            formatOpeningHours("Sep-May: Mo-Su 10:00-17:00; Jun-Aug: Mo-Su 10:00-18:00"),
+        )
+        assertEquals(listOf("Вс–пн круглосуточно"), formatOpeningHours("Su-Mo 00:00-24:00"))
+        // Незнакомое слово остаётся как есть, а не пропадает.
+        assertEquals(listOf("Пн–пт 10:00–18:00 appointment"), formatOpeningHours("Mo-Fr 10:00-18:00 appointment"))
+    }
+
+    @Test
+    fun phonesAreSplitAndDialable() {
+        assertEquals(
+            listOf("+7 4012 467143", "+7 4012 467131"),
+            splitPhones("+7 4012 467143; +7 4012 467131"),
+        )
+        assertEquals("tel:+74012531744", phoneUri("+7 4012 53-17-44"))
     }
 }
