@@ -1,0 +1,212 @@
+package com.tripplanner.model
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNamingStrategy
+
+/**
+ * Единые настройки JSON для сети и локального кэша. Сервер отдаёт поля в snake_case,
+ * в Kotlin они в camelCase — преобразование делает стратегия именования.
+ * Даты и время передаются строками в формате ISO 8601 и разбираются там, где нужны.
+ */
+val AppJson = Json {
+    ignoreUnknownKeys = true
+    namingStrategy = JsonNamingStrategy.SnakeCase
+    explicitNulls = false
+    encodeDefaults = true
+}
+
+// --- Пользователь ---
+
+@Serializable
+data class User(
+    val id: String,
+    val email: String,
+    val displayName: String,
+    val role: String,
+    val interests: List<String> = emptyList(),
+)
+
+@Serializable
+data class TokenPair(val accessToken: String, val refreshToken: String)
+
+@Serializable
+data class AuthResponse(val user: User, val tokens: TokenPair)
+
+@Serializable
+data class LoginRequest(val email: String, val password: String)
+
+@Serializable
+data class RegisterRequest(val email: String, val password: String, val displayName: String)
+
+@Serializable
+data class RefreshRequest(val refreshToken: String)
+
+@Serializable
+data class UserUpdate(val displayName: String? = null, val interests: List<String>? = null)
+
+// --- Каталог ---
+
+@Serializable
+data class Category(val id: Int, val slug: String, val name: String, val defaultVisitMin: Int)
+
+@Serializable
+data class City(val name: String, val lat: Double, val lon: Double, val placesCount: Int)
+
+@Serializable
+data class Place(
+    val id: String,
+    val name: String,
+    val description: String? = null,
+    val category: String,
+    val lat: Double,
+    val lon: Double,
+    val address: String? = null,
+    val city: String? = null,
+    val openingHours: String? = null,
+    val website: String? = null,
+    val phone: String? = null,
+    val wikipediaUrl: String? = null,
+    val visitDurationMin: Int,
+    val popularity: Double,
+    val imageUrl: String? = null,
+    val images: List<String> = emptyList(),
+    val distanceM: Double? = null,
+)
+
+@Serializable
+data class PlacePage(val items: List<Place>, val total: Int)
+
+// --- Поездки ---
+
+@Serializable
+data class Trip(
+    val id: String,
+    val title: String,
+    val description: String? = null,
+    val startDate: String,
+    val endDate: String,
+    val coverUrl: String? = null,
+    val updatedAt: String,
+    val deletedAt: String? = null,
+)
+
+@Serializable
+data class TripItem(
+    val id: String,
+    val tripId: String,
+    val placeId: String? = null,
+    val customTitle: String? = null,
+    val customLat: Double? = null,
+    val customLon: Double? = null,
+    val dayIndex: Int,
+    val position: Int,
+    val startTime: String? = null,
+    val durationMin: Int? = null,
+    val updatedAt: String,
+    val deletedAt: String? = null,
+)
+
+@Serializable
+data class TripNote(
+    val id: String,
+    val tripId: String,
+    val itemId: String? = null,
+    val text: String = "",
+    val photos: List<String> = emptyList(),
+    val createdAt: String,
+    val updatedAt: String,
+    val deletedAt: String? = null,
+)
+
+@Serializable
+data class SyncRequest(
+    val cursor: Long,
+    val trips: List<Trip>,
+    val items: List<TripItem>,
+    val notes: List<TripNote>,
+)
+
+@Serializable
+data class SyncRejection(val entity: String, val id: String, val reason: String)
+
+@Serializable
+data class SyncResponse(
+    val cursor: Long,
+    val trips: List<Trip>,
+    val items: List<TripItem>,
+    val notes: List<TripNote>,
+    val places: List<Place>,
+    val rejected: List<SyncRejection>,
+)
+
+/** Поездка в списке: вместе с числом пунктов. */
+data class TripSummary(val trip: Trip, val itemsCount: Int)
+
+/** Пункт расписания вместе с карточкой места, если оно из каталога и уже сохранено на устройстве. */
+data class PlannedItem(val item: TripItem, val place: Place?) {
+    val title: String? get() = place?.name ?: item.customTitle
+    val lat: Double? get() = place?.lat ?: item.customLat
+    val lon: Double? get() = place?.lon ?: item.customLon
+}
+
+// --- Маршруты и рекомендации ---
+
+@Serializable
+data class GeoPoint(val lat: Double, val lon: Double)
+
+@Serializable
+data class RouteRequest(val profile: String, val points: List<GeoPoint>)
+
+@Serializable
+data class RouteLeg(val distanceM: Double, val durationS: Double)
+
+@Serializable
+data class LineGeometry(val type: String = "LineString", val coordinates: List<List<Double>>)
+
+@Serializable
+data class Route(
+    val profile: String,
+    val distanceM: Double,
+    val durationS: Double,
+    val geometry: LineGeometry,
+    val legs: List<RouteLeg>,
+    val approximate: Boolean,
+)
+
+@Serializable
+data class PlanRequest(
+    val start: GeoPoint,
+    val days: Int,
+    val interests: List<String>? = null,
+    val profile: String,
+    val pace: String,
+    val dayStart: String,
+)
+
+@Serializable
+data class PlanStop(
+    val place: Place,
+    val startTime: String,
+    val durationMin: Int,
+    val travelDistanceM: Double,
+    val travelDurationS: Double,
+)
+
+@Serializable
+data class PlanDay(val dayIndex: Int, val stops: List<PlanStop>, val distanceM: Double, val durationMin: Int)
+
+@Serializable
+data class Plan(val profile: String, val days: List<PlanDay>)
+
+/** Способ передвижения — совпадает с профилями маршрутизатора на сервере. */
+enum class TravelProfile(val code: String, val title: String) {
+    Foot("foot", "Пешком"),
+    Car("car", "На машине"),
+}
+
+enum class Pace(val code: String, val title: String) {
+    Relaxed("relaxed", "Спокойный"),
+    Normal("normal", "Обычный"),
+    Intense("intense", "Насыщенный"),
+}

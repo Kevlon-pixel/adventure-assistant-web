@@ -1,0 +1,209 @@
+package com.tripplanner.data
+
+import com.tripplanner.model.AppJson
+import com.tripplanner.model.AuthResponse
+import com.tripplanner.model.Category
+import com.tripplanner.model.City
+import com.tripplanner.model.LoginRequest
+import com.tripplanner.model.Place
+import com.tripplanner.model.PlacePage
+import com.tripplanner.model.Plan
+import com.tripplanner.model.PlanRequest
+import com.tripplanner.model.RefreshRequest
+import com.tripplanner.model.RegisterRequest
+import com.tripplanner.model.Route
+import com.tripplanner.model.RouteRequest
+import com.tripplanner.model.SyncRequest
+import com.tripplanner.model.SyncResponse
+import com.tripplanner.model.TokenPair
+import com.tripplanner.model.User
+import com.tripplanner.model.UserUpdate
+import io.ktor.client.HttpClient
+import io.ktor.client.HttpClientConfig
+import io.ktor.client.engine.HttpClientEngine
+import io.ktor.client.call.body
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.UserAgent
+import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.request.HttpRequestBuilder
+import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.parameter
+import io.ktor.client.request.request
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.HttpResponse
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpMethod
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.contentType
+import io.ktor.http.isSuccess
+import io.ktor.serialization.kotlinx.json.json
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+
+/** Сервер ответил ошибкой: [status] — код HTTP, сообщение — текст от сервера. */
+class ApiException(val status: Int, message: String) : Exception(message)
+
+/** До сервера не удалось достучаться: нет сети, неверный адрес, таймаут. */
+class NetworkException(cause: Throwable) : Exception("Нет соединения с сервером", cause)
+
+/** Клиент API сервера. Сам подставляет токен и обновляет его, когда тот истёк. */
+class Api(private val session: SessionStore, private val http: HttpClient = createHttpClient()) {
+    private val refreshMutex = Mutex()
+
+    // --- Вход ---
+
+    suspend fun login(email: String, password: String): AuthResponse =
+        call(HttpMethod.Post, "/auth/login", auth = false) { json(LoginRequest(email, password)) }
+
+    suspend fun register(email: String, password: String, displayName: String): AuthResponse =
+        call(HttpMethod.Post, "/auth/register", auth = false) {
+            json(RegisterRequest(email, password, displayName))
+        }
+
+    suspend fun me(): User = call(HttpMethod.Get, "/users/me")
+
+    suspend fun updateMe(update: UserUpdate): User = call(HttpMethod.Patch, "/users/me") { json(update) }
+
+    // --- Каталог ---
+
+    suspend fun categories(): List<Category> = call(HttpMethod.Get, "/categories", auth = false)
+
+    suspend fun cities(): List<City> = call(HttpMethod.Get, "/cities", auth = false)
+
+    suspend fun places(
+        query: String?,
+        categories: Collection<String>,
+        city: String?,
+        limit: Int,
+        offset: Int,
+    ): PlacePage = call(HttpMethod.Get, "/places", auth = false) {
+        if (!query.isNullOrBlank()) parameter("q", query.trim())
+        if (categories.isNotEmpty()) parameter("categories", categories.joinToString(","))
+        if (city != null) parameter("city", city)
+        parameter("limit", limit)
+        parameter("offset", offset)
+    }
+
+    suspend fun place(id: String): Place = call(HttpMethod.Get, "/places/$id", auth = false)
+
+    // --- Поездки, маршруты, рекомендации ---
+
+    suspend fun sync(request: SyncRequest): SyncResponse = call(HttpMethod.Post, "/sync") { json(request) }
+
+    suspend fun route(request: RouteRequest): Route = call(HttpMethod.Post, "/routes") { json(request) }
+
+    suspend fun plan(request: PlanRequest): Plan =
+        call(HttpMethod.Post, "/recommendations/plan") { json(request) }
+
+    // --- Внутреннее ---
+
+    // Параметр настройки запроса намеренно не называется build: у HttpRequestBuilder есть
+    // собственный метод build(), и внутри блока запроса вызов build() попадал бы в него,
+    // молча отбрасывая тело и параметры.
+    private suspend inline fun <reified T> call(
+        method: HttpMethod,
+        path: String,
+        auth: Boolean = true,
+        crossinline configure: HttpRequestBuilder.() -> Unit = {},
+    ): T {
+        var response = execute(method, path, auth) { configure(this) }
+        if (auth && response.status == HttpStatusCode.Unauthorized && refreshTokens()) {
+            response = execute(method, path, auth = true) { configure(this) }
+        }
+        if (auth && response.status == HttpStatusCode.Unauthorized) {
+            // Обновить сессию не удалось — возвращаем пользователя на экран входа.
+            session.clear()
+            throw ApiException(401, "Сессия истекла, войдите снова")
+        }
+        if (!response.status.isSuccess()) {
+            throw ApiException(response.status.value, errorMessage(response))
+        }
+        return response.body()
+    }
+
+    private suspend fun execute(
+        method: HttpMethod,
+        path: String,
+        auth: Boolean,
+        configure: HttpRequestBuilder.() -> Unit,
+    ): HttpResponse = try {
+        http.request(session.serverUrl + API_PREFIX + path) {
+            this.method = method
+            if (auth) session.accessToken?.let { bearerAuth(it) }
+            configure(this)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        throw NetworkException(e)
+    }
+
+    /**
+     * Обновляет пару токенов. Несколько запросов могут получить 401 одновременно —
+     * обновление выполняет первый, остальные дожидаются и используют его результат.
+     */
+    private suspend fun refreshTokens(): Boolean {
+        val staleToken = session.accessToken
+        return refreshMutex.withLock {
+            if (session.accessToken != null && session.accessToken != staleToken) return@withLock true
+            val refresh = session.refreshToken ?: return@withLock false
+            val response = execute(HttpMethod.Post, "/auth/refresh", auth = false) {
+                json(RefreshRequest(refresh))
+            }
+            if (!response.status.isSuccess()) return@withLock false
+            session.saveTokens(response.body<TokenPair>())
+            true
+        }
+    }
+
+    private suspend fun errorMessage(response: HttpResponse): String {
+        val fallback = "Ошибка сервера (${response.status.value})"
+        val text = runCatching { response.bodyAsText() }.getOrNull() ?: return fallback
+        val detail = runCatching { AppJson.parseToJsonElement(text).jsonObject["detail"] }.getOrNull()
+        return when (detail) {
+            // FastAPI отдаёт либо строку, либо список ошибок валидации с полем msg.
+            is JsonPrimitive -> detail.content
+            is JsonArray -> ((detail.firstOrNull() as? JsonObject)?.get("msg") as? JsonPrimitive)?.content
+            else -> null
+        } ?: fallback
+    }
+
+    private inline fun <reified B> HttpRequestBuilder.json(body: B) {
+        contentType(ContentType.Application.Json)
+        setBody(body)
+    }
+
+    private companion object {
+        const val API_PREFIX = "/api/v1"
+    }
+}
+
+const val USER_AGENT = "TripPlanner/0.1 (Android/iOS; student project)"
+
+/** HTTP-клиент приложения. [engine] задаётся в тестах, чтобы подменить сервер заглушкой. */
+fun createHttpClient(engine: HttpClientEngine? = null): HttpClient {
+    val configure: HttpClientConfig<*>.() -> Unit = {
+        expectSuccess = false
+        install(ContentNegotiation) { json(AppJson) }
+        // Викисклад, откуда берутся фотографии мест, отклоняет запросы с безликим
+        // User-Agent HTTP-библиотеки, поэтому приложение представляется явно.
+        install(UserAgent) { agent = USER_AGENT }
+        install(HttpTimeout) {
+            connectTimeoutMillis = 8_000
+            requestTimeoutMillis = 30_000
+        }
+    }
+    return if (engine != null) HttpClient(engine, configure) else HttpClient(configure)
+}
+
+/** Понятный пользователю текст ошибки для показа на экране. */
+fun Throwable.userMessage(): String = when (this) {
+    is ApiException, is NetworkException -> message ?: "Ошибка"
+    else -> "Что-то пошло не так"
+}
