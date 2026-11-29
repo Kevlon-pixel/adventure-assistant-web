@@ -76,6 +76,8 @@ kotlin {
             implementation(libs.coil.compose)
             implementation(libs.coil.network.ktor)
             implementation(libs.maplibre.compose)
+            // Выбор фото из галереи, съёмка камерой, сжатие и файлы приложения — на обеих платформах.
+            implementation(libs.filekit.dialogs.compose)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
