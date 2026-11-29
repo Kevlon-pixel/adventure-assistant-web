@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -209,7 +208,7 @@ fun BoneLine(fraction: Float, height: Dp = 14.dp) {
 
 @Composable
 fun TripCardSkeleton() {
-    Card(Modifier.fillMaxWidth()) {
+    ContentCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             BoneLine(0.6f, 20.dp)
             BoneLine(0.4f)
@@ -250,7 +249,7 @@ fun PlannedItemSkeleton() {
 
 @Composable
 fun NoteSkeleton() {
-    Card(Modifier.fillMaxWidth()) {
+    ContentCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             BoneLine(0.9f)
             BoneLine(0.55f)
@@ -276,7 +275,7 @@ fun ChipsSkeleton(modifier: Modifier = Modifier, count: Int = 6) {
 /** Карточка дня в подобранном маршруте. */
 @Composable
 fun PlanDaySkeleton() {
-    Card(Modifier.fillMaxWidth()) {
+    ContentCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             BoneLine(0.5f, 20.dp)
             BoneLine(0.65f)

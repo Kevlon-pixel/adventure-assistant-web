@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -26,6 +25,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -106,6 +106,8 @@ internal fun TripsTab(
         },
         floatingActionButton = {
             ExtendedFloatingActionButton(
+                containerColor = MaterialTheme.colorScheme.tertiary,
+                contentColor = MaterialTheme.colorScheme.onTertiary,
                 onClick = onCreateTrip,
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
                 text = { Text(stringResource(Res.string.trips_new)) },
@@ -185,7 +187,7 @@ private fun TripCardsSkeleton() {
 @Composable
 private fun TripCard(summary: TripSummary, onClick: () -> Unit) {
     val trip = summary.trip
-    Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+    ContentCard(Modifier.fillMaxWidth().clip(CardShape).clickable(onClick = onClick)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(trip.title, style = MaterialTheme.typography.titleMedium)
             Text(formatDateRange(trip.startDate, trip.endDate), style = MaterialTheme.typography.bodyMedium)

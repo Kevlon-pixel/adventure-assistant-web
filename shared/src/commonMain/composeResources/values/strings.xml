@@ -3,7 +3,6 @@
 <resources>
 
     <!-- Общее -->
-    <string name="app_name">Планировщик поездок</string>
     <string name="action_back">Назад</string>
     <string name="action_retry">Повторить</string>
     <string name="action_save">Сохранить</string>
@@ -42,7 +41,7 @@
     <string name="role_admin">Администратор</string>
 
     <!-- Вход и регистрация -->
-    <string name="auth_subtitle_login">Войдите в аккаунт</string>
+    <string name="auth_subtitle_login">Войдите, чтобы поездки хранились в аккаунте и были на всех ваших устройствах</string>
     <string name="auth_subtitle_register">Создайте аккаунт, чтобы планы хранились на сервере</string>
     <string name="auth_name">Имя</string>
     <string name="auth_email">Электронная почта</string>
@@ -73,14 +72,10 @@
     <string name="profile_interests">Интересы</string>
     <string name="profile_interests_hint">Учитываются при подборе маршрута</string>
     <string name="profile_reminders">Напоминания</string>
-    <string name="profile_reminders_hint">Перед началом пунктов расписания, у которых задано время</string>
     <string name="profile_notifications_denied">Уведомления запрещены. Разрешить их можно в настройках телефона</string>
     <string name="profile_management">Управление</string>
-    <string name="profile_role">Ваша роль: %1$s</string>
     <string name="profile_moderator_panel">Панель модератора</string>
     <string name="profile_admin_panel">Панель администратора</string>
-    <string name="profile_sync">Синхронизация</string>
-    <string name="profile_server">Сервер: %1$s</string>
     <string name="profile_sync_now">Синхронизировать сейчас</string>
     <string name="profile_syncing">Синхронизация…</string>
     <string name="profile_logout">Выйти из аккаунта</string>
@@ -280,4 +275,31 @@
     <string name="offline_download_hint">Карта сохранится в выбранном виде и будет показываться в нём.</string>
     <string name="offline_saved_title">Сохранённая карта</string>
     <string name="offline_redownload">Скачать заново</string>
+
+    <!-- Гостевой режим -->
+    <string name="auth_title_register">Регистрация</string>
+    <string name="auth_adopts_guest_data">Поездки, заметки и интересы с этого устройства перенесутся в аккаунт.</string>
+    <string name="auth_server_warning">У каждого сервера свои данные: при смене сервера поездки с этого устройства стираются.</string>
+    <string name="profile_guest_title">Вы не вошли в аккаунт</string>
+    <string name="profile_guest_hint">Поездки и заметки хранятся только на этом устройстве. Войдите, чтобы они сохранились в аккаунте, были доступны на других устройствах и приходили напоминания о событиях.</string>
+    <string name="profile_sign_in">Войти или создать аккаунт</string>
+
+    <!-- Оформление профиля и панелей -->
+    <string name="profile_settings">Настройки</string>
+    <string name="profile_moderator_panel_hint">Места каталога и категории</string>
+    <string name="profile_admin_panel_hint">Пользователи, роли и окружение</string>
+    <string name="service_title">Служебное</string>
+    <string name="service_hint">Для проверки приложения. Обычным пользователям не показывается</string>
+    <string name="service_server">Сервер</string>
+    <string name="admin_access">Доступ</string>
+
+    <!-- Группы категорий и срок напоминаний -->
+    <string name="category_group">Группа</string>
+    <string name="category_group_city">Город и история</string>
+    <string name="category_group_culture">Культура и досуг</string>
+    <string name="category_group_nature">Природа</string>
+    <string name="category_group_other">Другое</string>
+    <string name="profile_reminders_when">Уведомление за %1$s до начала пункта поездки. Приходит, если у пункта задано время начала.</string>
+    <string name="profile_reminder_lead">Напоминать заранее</string>
+    <string name="reminder_lead_option">За %1$s</string>
 </resources>

@@ -3,7 +3,6 @@ package com.tripplanner.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,7 +16,6 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
@@ -48,7 +46,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tripplanner.AppGraph
 import com.tripplanner.data.CatalogRepository
-import com.tripplanner.data.SessionStore
 import com.tripplanner.data.TripRepository
 import com.tripplanner.model.Category
 import com.tripplanner.model.City
@@ -126,10 +123,11 @@ data class PlanState(
 class PlanViewModel(
     private val catalog: CatalogRepository,
     private val trips: TripRepository,
-    session: SessionStore,
+    // Интересы, отмеченные заранее: вошедшего — из профиля, гостя — с устройства.
+    interests: List<String>,
     startDate: LocalDate = today().plus(1, DateTimeUnit.DAY),
 ) : StateViewModel<PlanState>(
-    PlanState(startDate = startDate, interests = session.user.value?.interests.orEmpty().toSet()),
+    PlanState(startDate = startDate, interests = interests.toSet()),
 ) {
     init {
         loadOptions()
@@ -187,7 +185,7 @@ class PlanViewModel(
 fun PlanScreen(
     onBack: () -> Unit,
     onCreated: (String) -> Unit,
-    model: PlanViewModel = viewModel { with(AppGraph.instance) { PlanViewModel(catalog, trips, session) } },
+    model: PlanViewModel = viewModel { with(AppGraph.instance) { PlanViewModel(catalog, trips, auth.currentInterests) } },
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -303,15 +301,7 @@ private fun PlanForm(state: PlanState, options: PlanOptions, model: PlanViewMode
     }
 
     Section(stringResource(Res.string.plan_interests)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            for (category in options.categories) {
-                FilterChip(
-                    selected = category.slug in state.interests,
-                    onClick = { model.toggleInterest(category.slug) },
-                    label = { Text(category.name) },
-                )
-            }
-        }
+        InterestGroups(options.categories, state.interests, model::toggleInterest)
     }
 
     Section(stringResource(Res.string.plan_transport)) {
@@ -392,7 +382,7 @@ private fun PlanResult(state: PlanState, plan: Plan, model: PlanViewModel) {
 
 @Composable
 private fun PlanDayCard(day: PlanDay, date: LocalDate) {
-    Card(Modifier.fillMaxWidth()) {
+    ContentCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 stringResource(Res.string.plan_day_title, day.dayIndex + 1, date.weekdayDayMonth()),

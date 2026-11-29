@@ -36,6 +36,11 @@ class CatalogRepository(private val store: LocalStore, private val api: Api) {
     /** Растёт с каждой правкой каталога: по нему экраны понимают, что выдачу пора перечитать. */
     val version: StateFlow<Int> = _version.asStateFlow()
 
+    /** Каталог сменился целиком — приложение перешло на другой сервер. */
+    fun invalidate() {
+        _version.value++
+    }
+
     /** Справочник категорий; без сети — последняя сохранённая копия. */
     suspend fun categories(): List<Category> =
         cachedList(KEY_CATEGORIES, ListSerializer(Category.serializer())) { api.categories() }

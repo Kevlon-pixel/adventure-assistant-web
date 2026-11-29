@@ -2,18 +2,29 @@ package com.tripplanner.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,6 +45,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -45,6 +57,7 @@ import com.tripplanner.data.AdminRepository
 import com.tripplanner.data.AuthRepository
 import com.tripplanner.data.ServerEnvironment
 import com.tripplanner.data.SessionStore
+import com.tripplanner.data.SyncManager
 import com.tripplanner.data.buildEnvironments
 import com.tripplanner.model.User
 import com.tripplanner.model.UserRole
@@ -52,6 +65,7 @@ import com.tripplanner.res.Res
 import com.tripplanner.res.action_cancel
 import com.tripplanner.res.action_clear
 import com.tripplanner.res.action_close
+import com.tripplanner.res.admin_access
 import com.tripplanner.res.admin_current_server
 import com.tripplanner.res.admin_environment
 import com.tripplanner.res.admin_switch_confirm
@@ -65,9 +79,14 @@ import com.tripplanner.res.moderator_panel_places
 import com.tripplanner.res.moderator_panel_places_hint
 import com.tripplanner.res.profile_admin_panel
 import com.tripplanner.res.profile_moderator_panel
+import com.tripplanner.res.profile_sync_now
 import com.tripplanner.res.role_admin_hint
 import com.tripplanner.res.role_moderator_hint
 import com.tripplanner.res.role_user_hint
+import com.tripplanner.res.service_hint
+import com.tripplanner.res.service_server
+import com.tripplanner.res.service_title
+import com.tripplanner.res.tab_catalog
 import com.tripplanner.res.users_failed
 import com.tripplanner.res.users_nothing
 import com.tripplanner.res.users_nothing_hint
@@ -79,16 +98,45 @@ import com.tripplanner.ui.base.PagedLoader
 import com.tripplanner.ui.base.StateViewModel
 import com.tripplanner.ui.base.UiText
 import com.tripplanner.ui.base.launchCatching
+import com.tripplanner.ui.base.resolve
 import com.tripplanner.ui.base.toUiText
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
 // --- Панель модератора ---
 
-/** Разделы, доступные модератору и администратору: каталог мест и категории. */
+/**
+ * Служебные сведения для тех, кто проверяет приложение: с каким сервером оно работает
+ * и как прошла синхронизация. Обычному пользователю это не нужно — синхронизация идёт сама,
+ * а адрес сервера задаётся при сборке.
+ */
+data class ServiceState(val serverUrl: String, val syncing: Boolean = false, val syncError: UiText? = null)
+
+class ServiceViewModel(private val sync: SyncManager, session: SessionStore) :
+    StateViewModel<ServiceState>(ServiceState(session.serverUrl)) {
+
+    init {
+        viewModelScope.launch {
+            sync.state.collect { s -> update { it.copy(syncing = s.running, syncError = s.error?.toUiText()) } }
+        }
+    }
+
+    fun syncNow() {
+        viewModelScope.launch { sync.syncNow() }
+    }
+}
+
+/** Разделы, доступные модератору и администратору: каталог мест, категории и служебное. */
 @Composable
-fun ModeratorPanelScreen(onBack: () -> Unit, onPlaces: () -> Unit, onCategories: () -> Unit) {
+fun ModeratorPanelScreen(
+    onBack: () -> Unit,
+    onPlaces: () -> Unit,
+    onCategories: () -> Unit,
+    model: ServiceViewModel = viewModel { with(AppGraph.instance) { ServiceViewModel(sync, session) } },
+) {
+    val state by model.state.collectAsStateWithLifecycle()
     Scaffold(
         topBar = {
             TopAppBar(
@@ -97,21 +145,61 @@ fun ModeratorPanelScreen(onBack: () -> Unit, onPlaces: () -> Unit, onCategories:
             )
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-            PanelItem(Res.string.moderator_panel_places, Res.string.moderator_panel_places_hint, onPlaces)
-            PanelItem(Res.string.moderator_panel_categories, Res.string.moderator_panel_categories_hint, onCategories)
+        PanelColumn(padding) {
+            SettingsGroup(stringResource(Res.string.tab_catalog)) {
+                SettingsRow(
+                    icon = Icons.Default.Place,
+                    title = stringResource(Res.string.moderator_panel_places),
+                    subtitle = stringResource(Res.string.moderator_panel_places_hint),
+                    onClick = onPlaces,
+                )
+                RowDivider()
+                SettingsRow(
+                    icon = Icons.AutoMirrored.Filled.List,
+                    title = stringResource(Res.string.moderator_panel_categories),
+                    subtitle = stringResource(Res.string.moderator_panel_categories_hint),
+                    onClick = onCategories,
+                )
+            }
+            SettingsGroup(stringResource(Res.string.service_title), stringResource(Res.string.service_hint)) {
+                val neutral = MaterialTheme.colorScheme.onSurfaceVariant
+                SettingsRow(
+                    icon = Icons.Default.Info,
+                    title = stringResource(Res.string.service_server),
+                    subtitle = state.serverUrl,
+                    tint = neutral,
+                )
+                RowDivider()
+                val error = state.syncError?.resolve()
+                SettingsRow(
+                    icon = Icons.Default.Refresh,
+                    title = stringResource(Res.string.profile_sync_now),
+                    subtitle = error,
+                    subtitleColor = MaterialTheme.colorScheme.error,
+                    onClick = model::syncNow,
+                    enabled = !state.syncing,
+                    tint = neutral,
+                    trailing = {
+                        if (state.syncing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                    },
+                )
+            }
         }
     }
 }
 
+/** Содержимое панели: группы одна под другой, с теми же отступами, что в профиле. */
 @Composable
-private fun PanelItem(title: StringResource, description: StringResource, onClick: () -> Unit) {
-    ListItem(
-        headlineContent = { Text(stringResource(title)) },
-        supportingContent = { Text(stringResource(description)) },
-        modifier = Modifier.clickable(onClick = onClick),
+private fun PanelColumn(padding: PaddingValues, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(padding)
+            .verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(24.dp),
+        content = content,
     )
-    HorizontalDivider()
 }
 
 // --- Панель администратора ---
@@ -164,21 +252,52 @@ fun AdminPanelScreen(
             )
         },
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
-            PanelItem(Res.string.admin_users, Res.string.admin_users_hint, onUsers)
-
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(Res.string.admin_environment), style = MaterialTheme.typography.titleMedium)
-                Hint(stringResource(Res.string.admin_current_server, state.serverUrl))
-            }
-            for (environment in state.environments) {
-                val active = environment.url == state.serverUrl
-                ListItem(
-                    headlineContent = { Text(environment.name) },
-                    supportingContent = { Text(environment.url) },
-                    leadingContent = { RadioButton(selected = active, onClick = null) },
-                    modifier = Modifier.clickable(enabled = !active && !state.switching) { confirming = environment },
+        PanelColumn(padding) {
+            SettingsGroup(stringResource(Res.string.admin_access)) {
+                SettingsRow(
+                    icon = Icons.Default.Person,
+                    title = stringResource(Res.string.admin_users),
+                    subtitle = stringResource(Res.string.admin_users_hint),
+                    onClick = onUsers,
                 )
+            }
+            SettingsGroup(
+                stringResource(Res.string.admin_environment),
+                stringResource(Res.string.admin_current_server, state.serverUrl),
+            ) {
+                if (state.environments.isEmpty()) {
+                    // Список при сборке не задали — выбирать не из чего, виден только текущий сервер.
+                    SettingsRow(
+                        icon = Icons.Default.Info,
+                        title = stringResource(Res.string.service_server),
+                        subtitle = state.serverUrl,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                state.environments.forEachIndexed { index, environment ->
+                    if (index > 0) RowDivider()
+                    val active = environment.url == state.serverUrl
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !active && !state.switching) { confirming = environment }
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    ) {
+                        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                            RadioButton(selected = active, onClick = null)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(environment.name, style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                environment.url,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
             }
         }
     }

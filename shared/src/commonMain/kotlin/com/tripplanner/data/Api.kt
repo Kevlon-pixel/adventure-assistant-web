@@ -187,9 +187,11 @@ class Api(private val session: SessionStore, private val http: HttpClient = crea
 
     // --- Уведомления ---
 
-    /** Сообщает серверу токен устройства и его часовой пояс: туда пойдут напоминания. */
-    suspend fun registerDevice(token: String, platform: String, timezone: String) {
-        call<Unit>(HttpMethod.Put, "/devices") { json(DeviceRegistration(token, platform, timezone)) }
+    /** Сообщает серверу токен устройства, его часовой пояс и срок: туда и тогда пойдут напоминания. */
+    suspend fun registerDevice(token: String, platform: String, timezone: String, reminderLeadMin: Int) {
+        call<Unit>(HttpMethod.Put, "/devices") {
+            json(DeviceRegistration(token, platform, timezone, reminderLeadMin))
+        }
     }
 
     suspend fun unregisterDevice(token: String) {

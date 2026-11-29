@@ -261,6 +261,7 @@ private fun TripDayDialog(trips: List<Trip>, onDismiss: () -> Unit, onChosen: (t
                     for (candidate in trips) {
                         ListItem(
                             headlineContent = { Text(candidate.title) },
+                            colors = dialogListItemColors(),
                             supportingContent = { Text(formatDateRange(candidate.startDate, candidate.endDate)) },
                             modifier = Modifier.clickable { trip = candidate },
                         )
@@ -269,6 +270,7 @@ private fun TripDayDialog(trips: List<Trip>, onDismiss: () -> Unit, onChosen: (t
                     tripDays(chosen.startDate, chosen.endDate).forEachIndexed { index, date ->
                         ListItem(
                             headlineContent = { Text(stringResource(Res.string.day_number, index + 1)) },
+                            colors = dialogListItemColors(),
                             supportingContent = { Text(date.weekdayDayMonth()) },
                             modifier = Modifier.clickable { onChosen(chosen.id, index) },
                         )

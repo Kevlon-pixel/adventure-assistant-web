@@ -3,6 +3,7 @@ package com.tripplanner.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -13,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,6 +41,7 @@ import com.tripplanner.AppGraph
 import com.tripplanner.data.CatalogRepository
 import com.tripplanner.model.Category
 import com.tripplanner.model.CategoryCreate
+import com.tripplanner.model.CategoryGroup
 import com.tripplanner.model.CategoryUpdate
 import com.tripplanner.res.Res
 import com.tripplanner.res.action_cancel
@@ -47,6 +50,7 @@ import com.tripplanner.res.category_code
 import com.tripplanner.res.category_code_hint
 import com.tripplanner.res.category_delete
 import com.tripplanner.res.category_edit
+import com.tripplanner.res.category_group
 import com.tripplanner.res.category_name
 import com.tripplanner.res.category_new
 import com.tripplanner.res.category_summary
@@ -82,6 +86,8 @@ fun CatalogManageScreen(
         placeAction = null,
         floatingActionButton = {
             ExtendedFloatingActionButton(
+                containerColor = MaterialTheme.colorScheme.tertiary,
+                contentColor = MaterialTheme.colorScheme.onTertiary,
                 onClick = { onEditPlace(null) },
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
                 text = { Text(stringResource(Res.string.place_edit_new)) },
@@ -106,11 +112,11 @@ class CategoriesViewModel(private val catalog: CatalogRepository) :
         refresh()
     }
 
-    fun create(slug: String, name: String, visitMin: Int) =
-        change { catalog.createCategory(CategoryCreate(slug.trim(), name.trim(), visitMin)) }
+    fun create(slug: String, name: String, visitMin: Int, group: CategoryGroup) =
+        change { catalog.createCategory(CategoryCreate(slug.trim(), name.trim(), visitMin, group.code)) }
 
-    fun modify(category: Category, name: String, visitMin: Int) =
-        change { catalog.updateCategory(category.id, CategoryUpdate(name.trim(), visitMin)) }
+    fun modify(category: Category, name: String, visitMin: Int, group: CategoryGroup) =
+        change { catalog.updateCategory(category.id, CategoryUpdate(name.trim(), visitMin, group.code)) }
 
     fun delete(category: Category) = change { catalog.deleteCategory(category.id) }
 
@@ -182,7 +188,9 @@ fun CategoriesScreen(
                     supportingContent = {
                         Text(
                             stringResource(
-                                Res.string.category_summary, category.slug, formatDuration(category.defaultVisitMin),
+                                Res.string.category_summary,
+                                stringResource(category.knownGroup.title),
+                                formatDuration(category.defaultVisitMin),
                             ),
                         )
                     },
@@ -198,8 +206,8 @@ fun CategoriesScreen(
         CategoryDialog.New -> CategoryEditDialog(
             category = null,
             onDismiss = { dialog = null },
-            onSave = { slug, name, minutes ->
-                model.create(slug, name, minutes)
+            onSave = { slug, name, minutes, group ->
+                model.create(slug, name, minutes, group)
                 dialog = null
             },
             onDelete = null,
@@ -207,8 +215,8 @@ fun CategoriesScreen(
         is CategoryDialog.Edit -> CategoryEditDialog(
             category = open.category,
             onDismiss = { dialog = null },
-            onSave = { _, name, minutes ->
-                model.modify(open.category, name, minutes)
+            onSave = { _, name, minutes, group ->
+                model.modify(open.category, name, minutes, group)
                 dialog = null
             },
             onDelete = {
@@ -223,12 +231,13 @@ fun CategoriesScreen(
 private fun CategoryEditDialog(
     category: Category?,
     onDismiss: () -> Unit,
-    onSave: (slug: String, name: String, visitMin: Int) -> Unit,
+    onSave: (slug: String, name: String, visitMin: Int, group: CategoryGroup) -> Unit,
     onDelete: (() -> Unit)?,
 ) {
     var slug by remember { mutableStateOf(category?.slug.orEmpty()) }
     var name by remember { mutableStateOf(category?.name.orEmpty()) }
     var minutes by remember { mutableStateOf(category?.defaultVisitMin?.toString() ?: "60") }
+    var group by remember { mutableStateOf(category?.knownGroup ?: CategoryGroup.Other) }
     val visitMin = minutes.toIntOrNull()?.takeIf { it in CATEGORY_VISIT_MINUTES }
     val valid = name.isNotBlank() && visitMin != null && (category != null || SLUG_PATTERN.matches(slug.trim()))
 
@@ -264,6 +273,23 @@ private fun CategoryEditDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                // От группы зависит, в какой части списка интересов пользователь увидит категорию.
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        stringResource(Res.string.category_group),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (option in CategoryGroup.entries) {
+                            FilterChip(
+                                selected = option == group,
+                                onClick = { group = option },
+                                label = { Text(stringResource(option.title)) },
+                            )
+                        }
+                    }
+                }
                 if (onDelete != null) {
                     TextButton(onClick = onDelete) {
                         Text(stringResource(Res.string.category_delete), color = MaterialTheme.colorScheme.error)
@@ -272,7 +298,7 @@ private fun CategoryEditDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = { visitMin?.let { onSave(slug, name, it) } }, enabled = valid) {
+            TextButton(onClick = { visitMin?.let { onSave(slug, name, it, group) } }, enabled = valid) {
                 Text(stringResource(Res.string.action_save))
             }
         },

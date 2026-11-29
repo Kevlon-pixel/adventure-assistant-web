@@ -43,6 +43,8 @@ class SyncManager(
     private val requests = Channel<Unit>(Channel.CONFLATED)
 
     init {
+        // Гостю синхронизировать нечего: сбой прежней синхронизации после выхода не показывается.
+        scope.launch { session.user.collect { user -> if (user == null) _state.value = SyncState() } }
         scope.launch {
             for (request in requests) {
                 // Серия быстрых правок (например, перестановка пунктов) уходит одним запросом.
@@ -59,7 +61,12 @@ class SyncManager(
 
     /** Синхронизируется немедленно. Возвращает true при успехе. */
     suspend fun syncNow(): Boolean {
-        if (session.user.value == null) return false
+        if (session.user.value == null) {
+            // Гость: сервер о его поездках не знает, подтверждать удаление некому — удалённое
+            // стирается сразу. Правки остаются помеченными и уйдут в аккаунт после входа.
+            if (session.dataOwnerId == null) mutex.withLock { forgetDeleted() }
+            return false
+        }
         return mutex.withLock {
             _state.value = _state.value.copy(running = true)
             try {
@@ -84,6 +91,12 @@ class SyncManager(
                 false
             }
         }
+    }
+
+    private fun forgetDeleted() = store.transaction {
+        store.dirtyNotes(Int.MAX_VALUE).filter { it.deletedAt != null }.forEach { store.eraseNote(it.id) }
+        store.dirtyItems(Int.MAX_VALUE).filter { it.deletedAt != null }.forEach { store.eraseItem(it.id) }
+        store.dirtyTrips(Int.MAX_VALUE).filter { it.deletedAt != null }.forEach { store.eraseTrip(it.id) }
     }
 
     private fun collectChanges(): SyncRequest = SyncRequest(

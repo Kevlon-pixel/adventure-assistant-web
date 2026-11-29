@@ -169,6 +169,7 @@ internal fun PlanTab(state: TripState, model: TripViewModel, onAddPlace: () -> U
                         if (index != planned.item.dayIndex) {
                             ListItem(
                                 headlineContent = { Text(stringResource(Res.string.day_number, index + 1)) },
+                                colors = dialogListItemColors(),
                                 supportingContent = { Text(date.weekdayDayMonth()) },
                                 modifier = Modifier.clickable {
                                     model.moveItemToDay(planned.item.id, index)

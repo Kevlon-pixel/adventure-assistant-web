@@ -74,8 +74,33 @@ data class UserUpdate(val displayName: String? = null, val interests: List<Strin
 
 // --- Каталог ---
 
+/** Группы категорий: длинный список приложение показывает частями. [code] — как группу называет сервер. */
+enum class CategoryGroup(val code: String) {
+    City("city"),
+    Culture("culture"),
+    Nature("nature"),
+    Other("other"),
+}
+
+/** @property group код группы; сервер может завести группу, о которой эта сборка не слышала */
 @Serializable
-data class Category(val id: Int, val slug: String, val name: String, val defaultVisitMin: Int)
+data class Category(
+    val id: Int,
+    val slug: String,
+    val name: String,
+    val defaultVisitMin: Int,
+    val group: String = CategoryGroup.Other.code,
+) {
+    /** Группа, если приложение её знает; незнакомая показывается в «Другом». */
+    val knownGroup: CategoryGroup
+        get() = CategoryGroup.entries.firstOrNull { it.code == group } ?: CategoryGroup.Other
+}
+
+/** Категории по группам, в порядке групп; пустые группы пропускаются. Порядок внутри группы — как у сервера. */
+fun List<Category>.byGroup(): List<Pair<CategoryGroup, List<Category>>> =
+    CategoryGroup.entries.mapNotNull { group ->
+        filter { it.knownGroup == group }.takeIf { it.isNotEmpty() }?.let { group to it }
+    }
 
 @Serializable
 data class City(val name: String, val lat: Double, val lon: Double, val placesCount: Int)
@@ -130,10 +155,10 @@ data class PlaceDraft(
 
 /** Новая категория. [slug] — постоянный код латиницей, по нему категорию знают места и интересы. */
 @Serializable
-data class CategoryCreate(val slug: String, val name: String, val defaultVisitMin: Int)
+data class CategoryCreate(val slug: String, val name: String, val defaultVisitMin: Int, val group: String)
 
 @Serializable
-data class CategoryUpdate(val name: String, val defaultVisitMin: Int)
+data class CategoryUpdate(val name: String, val defaultVisitMin: Int, val group: String)
 
 @Serializable
 data class PlacePage(val items: List<Place>, val total: Int)
@@ -213,7 +238,13 @@ data class PlannedItem(val item: TripItem, val place: Place?) {
 }
 
 @Serializable
-data class DeviceRegistration(val token: String, val platform: String, val timezone: String)
+data class DeviceRegistration(
+    val token: String,
+    val platform: String,
+    val timezone: String,
+    /** За сколько минут до начала пункта напоминать на этом устройстве. */
+    val reminderLeadMin: Int,
+)
 
 /** Ответ сервера на загрузку изображения: ссылка относительно адреса сервера. */
 @Serializable

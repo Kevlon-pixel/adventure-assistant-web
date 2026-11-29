@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -14,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -115,6 +117,10 @@ internal fun Section(title: String, hint: String? = null, content: @Composable (
         content()
     }
 }
+
+/** Цвета строки списка внутри окна: без собственного фона, иначе строка выглядит серой заплаткой. */
+@Composable
+internal fun dialogListItemColors() = ListItemDefaults.colors(containerColor = Color.Transparent)
 
 /** Пояснение приглушённым цветом. */
 @Composable

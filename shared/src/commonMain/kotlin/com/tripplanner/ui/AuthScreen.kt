@@ -6,24 +6,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -35,7 +33,9 @@ import com.tripplanner.data.AuthRepository
 import com.tripplanner.data.SessionStore
 import com.tripplanner.data.serverTitle
 import com.tripplanner.res.Res
-import com.tripplanner.res.app_name
+import com.tripplanner.res.action_cancel
+import com.tripplanner.res.action_save
+import com.tripplanner.res.auth_adopts_guest_data
 import com.tripplanner.res.auth_create_account
 import com.tripplanner.res.auth_email
 import com.tripplanner.res.auth_have_account
@@ -47,28 +47,40 @@ import com.tripplanner.res.auth_register
 import com.tripplanner.res.auth_server
 import com.tripplanner.res.auth_server_address
 import com.tripplanner.res.auth_server_hint
+import com.tripplanner.res.auth_server_warning
 import com.tripplanner.res.auth_subtitle_login
 import com.tripplanner.res.auth_subtitle_register
+import com.tripplanner.res.auth_title_register
 import com.tripplanner.ui.base.StateViewModel
 import com.tripplanner.ui.base.UiText
 import com.tripplanner.ui.base.resolve
 import com.tripplanner.ui.base.toUiText
 import org.jetbrains.compose.resources.stringResource
 
+/**
+ * @property serverUrl сервер, на который пойдёт вход
+ * @property serverDraft адрес, который вводят вручную; null — окно ввода закрыто
+ * @property adoptsGuestData на устройстве лежат поездки гостя: вход перенесёт их в аккаунт
+ * @property done вход выполнен — экрану пора закрыться
+ */
 data class AuthState(
     val registering: Boolean = false,
     val email: String = "",
     val password: String = "",
     val displayName: String = "",
     val serverUrl: String,
-    /** Поле адреса сервера раскрыто для ручного ввода. */
-    val editingServer: Boolean = false,
+    val serverDraft: String? = null,
+    val adoptsGuestData: Boolean = false,
     val loading: Boolean = false,
+    val done: Boolean = false,
     val error: UiText? = null,
 ) {
     val canSubmit: Boolean
         get() = !loading && email.isNotBlank() && password.length >= MIN_PASSWORD &&
             (!registering || displayName.isNotBlank())
+
+    val canSaveServer: Boolean
+        get() = !loading && serverDraft?.trim().orEmpty().let { it.startsWith("http://") || it.startsWith("https://") }
 
     companion object {
         const val MIN_PASSWORD = 8
@@ -76,14 +88,9 @@ data class AuthState(
 }
 
 class AuthViewModel(private val auth: AuthRepository, private val session: SessionStore) :
-    StateViewModel<AuthState>(AuthState(serverUrl = session.serverUrl)) {
-
-    /**
-     * Экран входа показан заново — после выхода из аккаунта или смены сервера. Модель экрана
-     * живёт дольше него самого, поэтому прежние почта, пароль и адрес сервера убираются:
-     * адрес за это время мог смениться, а чужой пароль в полях оставаться не должен.
-     */
-    fun onShown() = update { AuthState(serverUrl = session.serverUrl) }
+    StateViewModel<AuthState>(
+        AuthState(serverUrl = session.serverUrl, adoptsGuestData = session.dataOwnerId == null),
+    ) {
 
     fun edit(change: AuthState.() -> AuthState) = update { it.change() }
 
@@ -91,42 +98,70 @@ class AuthViewModel(private val auth: AuthRepository, private val session: Sessi
         val form = current
         if (!form.canSubmit) return
         update { it.copy(loading = true, error = null) }
-        session.serverUrl = form.serverUrl
         launch(onError = { e -> update { it.copy(loading = false, error = e.toUiText()) } }) {
             if (form.registering) {
                 auth.register(form.email, form.password, form.displayName)
             } else {
                 auth.login(form.email, form.password)
             }
-            update { it.copy(loading = false) }
+            update { it.copy(loading = false, done = true) }
+        }
+    }
+
+    /**
+     * Переводит приложение на сервер с введённым адресом — сразу, не дожидаясь входа:
+     * гостю каталог и маршруты нужны с того же сервера.
+     */
+    fun saveServer() {
+        val url = current.serverDraft?.trim()?.trimEnd('/') ?: return
+        if (!current.canSaveServer) return
+        if (url == current.serverUrl) {
+            update { it.copy(serverDraft = null) }
+            return
+        }
+        update { it.copy(loading = true, error = null) }
+        launch(onError = { e -> update { it.copy(loading = false, error = e.toUiText()) } }) {
+            auth.switchServer(url)
+            update { it.copy(loading = false, serverUrl = session.serverUrl, serverDraft = null, adoptsGuestData = true) }
         }
     }
 }
 
+/**
+ * Вход и регистрация. Экран необязательный: приложением можно пользоваться и гостем,
+ * сюда приходят из профиля.
+ *
+ * @param onDone вход выполнен
+ */
 @Composable
 fun AuthScreen(
+    onBack: () -> Unit,
+    onDone: () -> Unit,
     model: AuthViewModel = viewModel { with(AppGraph.instance) { AuthViewModel(auth, session) } },
 ) {
     val state by model.state.collectAsStateWithLifecycle()
-    // Признак переживает поворот экрана, но не уход с экрана входа: при повороте уже
-    // введённое не сбрасывается, а после выхода из аккаунта форма начинается заново.
-    var shown by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        if (!shown) {
-            model.onShown()
-            shown = true
-        }
+    LaunchedEffect(state.done) {
+        if (state.done) onDone()
     }
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = {
+                    Text(stringResource(if (state.registering) Res.string.auth_title_register else Res.string.auth_login))
+                },
+                navigationIcon = { BackButton(onBack) },
+            )
+        },
+    ) { padding ->
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .safeDrawingPadding()
+            .padding(padding)
             .imePadding()
             .verticalScroll(rememberScrollState())
-            .padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
+            .padding(horizontal = 24.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(stringResource(Res.string.app_name), style = MaterialTheme.typography.headlineMedium)
         Text(
             stringResource(
                 if (state.registering) Res.string.auth_subtitle_register else Res.string.auth_subtitle_login,
@@ -134,6 +169,7 @@ fun AuthScreen(
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        if (state.adoptsGuestData) Hint(stringResource(Res.string.auth_adopts_guest_data))
 
         if (state.registering) {
             OutlinedTextField(
@@ -167,18 +203,6 @@ fun AuthScreen(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        if (state.editingServer) {
-            OutlinedTextField(
-                value = state.serverUrl,
-                onValueChange = { model.edit { copy(serverUrl = it) } },
-                label = { Text(stringResource(Res.string.auth_server_address)) },
-                supportingText = { Text(stringResource(Res.string.auth_server_hint)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
         state.error?.let { Text(it.resolve(), color = MaterialTheme.colorScheme.error) }
 
         Button(onClick = model::submit, enabled = state.canSubmit, modifier = Modifier.fillMaxWidth()) {
@@ -198,11 +222,44 @@ fun AuthScreen(
                 ),
             )
         }
-        if (!state.editingServer) {
-            TextButton(onClick = { model.edit { copy(editingServer = true) } }, modifier = Modifier.fillMaxWidth()) {
-                // Виден сервер, на который пойдёт вход: после смены окружения это важно.
-                Text(stringResource(Res.string.auth_server, serverTitle(state.serverUrl)))
-            }
+        TextButton(
+            onClick = { model.edit { copy(serverDraft = serverUrl) } },
+            enabled = !state.loading,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            // Виден сервер, на который пойдёт вход: после смены окружения это важно.
+            Text(stringResource(Res.string.auth_server, serverTitle(state.serverUrl)))
         }
+    }
+    }
+
+    state.serverDraft?.let { draft ->
+        AlertDialog(
+            onDismissRequest = { model.edit { copy(serverDraft = null) } },
+            title = { Text(stringResource(Res.string.auth_server_address)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = { model.edit { copy(serverDraft = it) } },
+                        supportingText = { Text(stringResource(Res.string.auth_server_hint)) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Hint(stringResource(Res.string.auth_server_warning))
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = model::saveServer, enabled = state.canSaveServer) {
+                    Text(stringResource(Res.string.action_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { model.edit { copy(serverDraft = null) } }) {
+                    Text(stringResource(Res.string.action_cancel))
+                }
+            },
+        )
     }
 }

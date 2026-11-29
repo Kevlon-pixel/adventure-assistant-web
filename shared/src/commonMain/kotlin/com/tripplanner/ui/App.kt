@@ -9,7 +9,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
@@ -46,6 +48,10 @@ data class PlaceRoute(val placeId: String, val tripId: String? = null, val dayIn
 @Serializable
 data object PlanRoute
 
+/** Вход и регистрация: открывается из профиля, когда гость решил завести аккаунт. */
+@Serializable
+data object AuthRoute
+
 /** Разделы модератора: места каталога и категории. */
 @Serializable
 data object ModeratorRoute
@@ -68,46 +74,65 @@ data class PlaceEditRoute(val placeId: String? = null)
 @Serializable
 data object CategoriesRoute
 
+// Основной цвет — изумрудный, акцент — оранжевый (маршрут на карте, главное действие экрана).
+// Фон нейтральный светло-серый, содержимое лежит на белых плашках: так видно, что к чему
+// относится, а цвет остаётся за тем, что важно.
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF1F6F5C),
+    primary = Color(0xFF0B7A5C),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFBCEBDD),
-    onPrimaryContainer = Color(0xFF05382C),
-    secondary = Color(0xFF4F635C),
+    primaryContainer = Color(0xFFD5F2E7),
+    onPrimaryContainer = Color(0xFF00382A),
+    secondary = Color(0xFF46625A),
     onSecondary = Color.White,
-    secondaryContainer = Color(0xFFD1E8DF),
-    onSecondaryContainer = Color(0xFF0C1F1A),
+    secondaryContainer = Color(0xFFD7EFE5),
+    onSecondaryContainer = Color(0xFF0A2E24),
     tertiary = Color(0xFFD9622B),
     onTertiary = Color.White,
-    background = Color(0xFFF6FAF8),
-    surface = Color(0xFFF6FAF8),
-    surfaceVariant = Color(0xFFDCE5E0),
+    tertiaryContainer = Color(0xFFFFDCCB),
+    onTertiaryContainer = Color(0xFF5A1F04),
+    background = Color(0xFFF3F4F6),
+    onBackground = Color(0xFF171C1F),
+    surface = Color(0xFFF3F4F6),
+    onSurface = Color(0xFF171C1F),
+    surfaceVariant = Color(0xFFE1E5E8),
+    onSurfaceVariant = Color(0xFF586167),
+    outline = Color(0xFF7B848A),
+    outlineVariant = Color(0xFFCDD2D6),
+    // Плашки, нижняя панель, меню и окна — белые; самый тёмный уровень остаётся серым:
+    // на нём держатся дорожка переключателя и циферблат выбора времени.
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF0F5F2),
-    surfaceContainer = Color(0xFFEAEFEC),
-    surfaceContainerHigh = Color(0xFFE4EAE6),
-    surfaceContainerHighest = Color(0xFFDFE4E1),
+    surfaceContainerLow = Color.White,
+    surfaceContainer = Color.White,
+    surfaceContainerHigh = Color.White,
+    surfaceContainerHighest = Color(0xFFE9ECEF),
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF8FD5BF),
-    onPrimary = Color(0xFF05382C),
-    primaryContainer = Color(0xFF155244),
-    onPrimaryContainer = Color(0xFFBCEBDD),
-    secondary = Color(0xFFB4CCC3),
-    onSecondary = Color(0xFF20352F),
-    secondaryContainer = Color(0xFF364B45),
-    onSecondaryContainer = Color(0xFFD1E8DF),
+    primary = Color(0xFF73D9B9),
+    onPrimary = Color(0xFF00382A),
+    primaryContainer = Color(0xFF005140),
+    onPrimaryContainer = Color(0xFFB9F2DD),
+    secondary = Color(0xFFB1CCC2),
+    onSecondary = Color(0xFF1C352E),
+    secondaryContainer = Color(0xFF244A3F),
+    onSecondaryContainer = Color(0xFFCDE9DE),
     tertiary = Color(0xFFFFB695),
     onTertiary = Color(0xFF552003),
-    background = Color(0xFF0F1513),
-    surface = Color(0xFF0F1513),
-    surfaceVariant = Color(0xFF404945),
-    surfaceContainerLowest = Color(0xFF0A0F0D),
-    surfaceContainerLow = Color(0xFF171D1B),
-    surfaceContainer = Color(0xFF1B211F),
-    surfaceContainerHigh = Color(0xFF252B29),
-    surfaceContainerHighest = Color(0xFF303634),
+    tertiaryContainer = Color(0xFF7A3410),
+    onTertiaryContainer = Color(0xFFFFDCCB),
+    background = Color(0xFF111416),
+    onBackground = Color(0xFFE3E6E9),
+    surface = Color(0xFF111416),
+    onSurface = Color(0xFFE3E6E9),
+    surfaceVariant = Color(0xFF3F464B),
+    onSurfaceVariant = Color(0xFFBFC6CB),
+    outline = Color(0xFF899197),
+    outlineVariant = Color(0xFF3F464B),
+    surfaceContainerLowest = Color(0xFF0C0E10),
+    surfaceContainerLow = Color(0xFF1A1D20),
+    surfaceContainer = Color(0xFF1E2225),
+    surfaceContainerHigh = Color(0xFF282C30),
+    surfaceContainerHighest = Color(0xFF33373B),
 )
 
 private val imageHttpClient by lazy {
@@ -128,24 +153,32 @@ fun App() {
         Surface {
             val user by graph.session.user.collectAsStateWithLifecycle()
             val mapStyle by graph.mapPreferences.style.collectAsStateWithLifecycle()
-            if (user == null) {
-                AuthScreen()
-            } else CompositionLocalProvider(LocalImageUrls provides imageUrls, LocalMapStyle provides mapStyle) {
-                // При каждом входе в приложение подтягиваем изменения с других устройств
-                // и профиль: роль могли выдать, пока приложение было закрыто.
+            CompositionLocalProvider(LocalImageUrls provides imageUrls, LocalMapStyle provides mapStyle) {
+                // Входить необязательно: гость пользуется приложением так же, его поездки
+                // лежат на устройстве. Вошедшему при каждом запуске подтягиваем изменения
+                // с других устройств и профиль: роль могли выдать, пока приложение было закрыто.
                 LaunchedEffect(user?.id) {
-                    graph.sync.requestSync()
-                    runCatching { graph.auth.refreshProfile() }
+                    if (user != null) {
+                        graph.sync.requestSync()
+                        runCatching { graph.auth.refreshProfile() }
+                    }
                 }
-                MainNavigation()
+                MainNavigation(signedIn = user != null)
             }
         }
     }
 }
 
 @Composable
-private fun MainNavigation() {
+private fun MainNavigation(signedIn: Boolean) {
     val nav = rememberNavController()
+    // Выход из аккаунта, смена сервера, истёкший вход: экраны, открытые вошедшим (панели,
+    // правка каталога), остаться не должны — возвращаемся на главный.
+    var wasSignedIn by remember { mutableStateOf(signedIn) }
+    LaunchedEffect(signedIn) {
+        if (wasSignedIn && !signedIn) nav.popBackStack(HomeRoute, inclusive = false)
+        wasSignedIn = signedIn
+    }
     NavHost(navController = nav, startDestination = HomeRoute) {
         composable<HomeRoute> {
             HomeScreen(
@@ -155,7 +188,11 @@ private fun MainNavigation() {
                 onOpenPlace = { nav.navigate(PlaceRoute(it)) },
                 onModeratorPanel = { nav.navigate(ModeratorRoute) },
                 onAdminPanel = { nav.navigate(AdminRoute) },
+                onSignIn = { nav.navigate(AuthRoute) },
             )
+        }
+        composable<AuthRoute> {
+            AuthScreen(onBack = { nav.popBackStack() }, onDone = { nav.popBackStack() })
         }
         composable<ModeratorRoute> {
             ModeratorPanelScreen(

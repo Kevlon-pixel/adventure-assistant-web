@@ -20,14 +20,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tripplanner.AppGraph
 import com.tripplanner.data.PushRepository
+import com.tripplanner.data.SessionStore
 import com.tripplanner.res.Res
 import com.tripplanner.res.tab_catalog
 import com.tripplanner.res.tab_profile
 import com.tripplanner.res.tab_trips
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -46,6 +52,7 @@ fun HomeScreen(
     onOpenPlace: (String) -> Unit,
     onModeratorPanel: () -> Unit,
     onAdminPanel: () -> Unit,
+    onSignIn: () -> Unit,
 ) {
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
     val tab = HomeTab.entries[tabIndex]
@@ -78,20 +85,26 @@ fun HomeScreen(
             when (tab) {
                 HomeTab.Trips -> TripsTab(onOpenTrip, onCreateTrip, onPlan)
                 HomeTab.Catalog -> CatalogTab(onOpenPlace)
-                HomeTab.Profile -> ProfileTab(onModeratorPanel, onAdminPanel)
+                HomeTab.Profile -> ProfileTab(onModeratorPanel, onAdminPanel, onSignIn)
             }
         }
     }
 }
 
 /** Первый запрос разрешения на уведомления и поддержание регистрации устройства. */
-class NotificationPromptViewModel(private val push: PushRepository) : ViewModel() {
+class NotificationPromptViewModel(private val push: PushRepository, session: SessionStore) : ViewModel() {
+    /** Кто вошёл; null — гость. Напоминания есть только у вошедшего. */
+    val userId: StateFlow<String?> =
+        session.user.map { it?.id }.stateIn(viewModelScope, SharingStarted.Eagerly, session.user.value?.id)
+
     /**
-     * Вызывается при появлении главного экрана.
+     * Вызывается при появлении главного экрана и после входа в аккаунт.
      *
      * @return true — разрешение ещё не спрашивали, пора показать системный запрос
      */
     fun shouldAsk(): Boolean {
+        // Гостю напоминать не о чем: его поездок на сервере нет.
+        if (!push.signedIn) return false
         if (push.available && !push.asked) {
             push.asked = true
             return true
@@ -107,15 +120,18 @@ class NotificationPromptViewModel(private val push: PushRepository) : ViewModel(
 }
 
 /**
- * При первом входе на устройстве один раз спрашивает разрешение на уведомления и,
+ * При первом входе в аккаунт на устройстве один раз спрашивает разрешение на уведомления и,
  * если его дали, включает напоминания. Дальше ими управляет переключатель в профиле.
  */
 @Composable
 private fun FirstRunNotificationPrompt(
-    model: NotificationPromptViewModel = viewModel { NotificationPromptViewModel(AppGraph.instance.push) },
+    model: NotificationPromptViewModel = viewModel {
+        with(AppGraph.instance) { NotificationPromptViewModel(push, session) }
+    },
 ) {
     val requestPermission = rememberNotificationPermissionRequest(model::onPermission)
-    LaunchedEffect(Unit) {
+    val userId by model.userId.collectAsStateWithLifecycle()
+    LaunchedEffect(userId) {
         if (model.shouldAsk()) requestPermission()
     }
 }

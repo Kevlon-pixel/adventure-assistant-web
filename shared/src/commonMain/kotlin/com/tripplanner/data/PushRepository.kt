@@ -32,10 +32,21 @@ class PushRepository(
     /** Поддерживаются ли push-уведомления на этой платформе. */
     val available: Boolean get() = tokenSource != null
 
+    /**
+     * Вошёл ли пользователь. Напоминание отправляет сервер по расписанию поездки, а поездки
+     * гостя на сервер не попадают — напоминать ему не о чем.
+     */
+    val signedIn: Boolean get() = session.user.value != null
+
     // Желание пользователя получать напоминания на этом устройстве. Оно переживает выход
     // из аккаунта: после следующего входа устройство регистрируется снова.
     private val _enabled = MutableStateFlow(settings.getBoolean(KEY_WANTED, false))
     val enabled: StateFlow<Boolean> = _enabled.asStateFlow()
+
+    private val _leadMin = MutableStateFlow(settings.getInt(KEY_LEAD, DEFAULT_REMINDER_LEAD_MIN))
+
+    /** За сколько минут до начала пункта приходит напоминание на это устройство. */
+    val leadMin: StateFlow<Int> = _leadMin.asStateFlow()
 
     /** Спрашивали ли уже пользователя, хочет ли он получать напоминания. */
     var asked: Boolean
@@ -47,6 +58,16 @@ class PushRepository(
         register()
         settings.putBoolean(KEY_WANTED, true)
         _enabled.value = true
+    }
+
+    /**
+     * Меняет срок напоминания. Сначала о нём узнаёт сервер: если до него не достучаться,
+     * на устройстве остаётся прежний срок — тот, по которому сервер действительно напомнит.
+     */
+    suspend fun setLead(minutes: Int) {
+        if (_enabled.value && signedIn) register(leadMin = minutes)
+        settings.putInt(KEY_LEAD, minutes)
+        _leadMin.value = minutes
     }
 
     suspend fun disable() {
@@ -77,9 +98,9 @@ class PushRepository(
         settings.remove(KEY_TOKEN)
     }
 
-    private suspend fun register(knownToken: String? = null) {
+    private suspend fun register(knownToken: String? = null, leadMin: Int = _leadMin.value) {
         val token = knownToken ?: tokenSource?.token() ?: throw PushUnavailableException()
-        api.registerDevice(token, pushPlatformName, TimeZone.currentSystemDefault().id)
+        api.registerDevice(token, pushPlatformName, TimeZone.currentSystemDefault().id, leadMin)
         settings.putString(KEY_TOKEN, token)
     }
 
@@ -87,8 +108,15 @@ class PushRepository(
         const val KEY_WANTED = "push_wanted"
         const val KEY_ASKED = "push_asked"
         const val KEY_TOKEN = "push_token"
+        const val KEY_LEAD = "push_lead_min"
     }
 }
+
+/** Срок напоминания, пока пользователь не выбрал свой; он же — срок по умолчанию на сервере. */
+const val DEFAULT_REMINDER_LEAD_MIN = 30
+
+/** Сроки напоминания на выбор, минуты. */
+val REMINDER_LEAD_OPTIONS = listOf(15, 30, 60, 120)
 
 /** Служба уведомлений не выдала токен: нет сервисов Google, нет сети при первом запуске и т. п. */
 class PushUnavailableException : Exception("push token unavailable")

@@ -135,6 +135,7 @@ internal fun ExternalMapsDialog(point: GeoPoint, onDismiss: () -> Unit) {
                 for (map in ExternalMap.entries) {
                     ListItem(
                         headlineContent = { Text(stringResource(map.title)) },
+                        colors = dialogListItemColors(),
                         modifier = Modifier.clickable {
                             onDismiss()
                             // Открыть ссылку нечем — редкость: на устройстве нет даже браузера.

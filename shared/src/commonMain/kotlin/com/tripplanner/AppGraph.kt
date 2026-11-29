@@ -41,7 +41,7 @@ class AppGraph {
     val trips = TripRepository(store, sync, photos)
     val catalog = CatalogRepository(store, api)
     val push = PushRepository(api, session)
-    val auth = AuthRepository(session, api, store, sync, photos, push)
+    val auth = AuthRepository(session, api, store, sync, photos, push, onServerChanged = catalog::invalidate)
     val admin = AdminRepository(api, session)
     val offlineMaps: OfflineMaps = MapLibreOfflineMaps()
     val mapPreferences = MapPreferences()
