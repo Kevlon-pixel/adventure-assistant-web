@@ -34,6 +34,16 @@ data class MapArea(val west: Double, val south: Double, val east: Double, val no
         other.west >= west && other.south >= south && other.east <= east && other.north <= north
 }
 
+/** Участок в записи сервера: «запад,юг,восток,север», градусы с шестью знаками после точки. */
+fun MapArea.toBbox(): String = listOf(west, south, east, north).joinToString(",", transform = ::degrees)
+
+// Число собирается вручную: обычное преобразование для малых значений даёт запись вида «1.0E-5».
+private fun degrees(value: Double): String {
+    val scaled = kotlin.math.round(kotlin.math.abs(value) * 1_000_000).toLong()
+    val sign = if (value < 0 && scaled != 0L) "-" else ""
+    return "$sign${scaled / 1_000_000}.${(scaled % 1_000_000).toString().padStart(6, '0')}"
+}
+
 /** Наименьший участок, вмещающий все точки, либо null, если точек нет. */
 fun boundsOf(points: List<GeoPoint>): MapArea? {
     if (points.isEmpty()) return null

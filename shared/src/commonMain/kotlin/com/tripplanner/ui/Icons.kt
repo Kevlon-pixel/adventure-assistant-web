@@ -72,6 +72,19 @@ val NatureIcon: ImageVector by lazy {
     vectorIcon("Nature", "M14,6l-3.75,5 2.85,3.8 -1.6,1.2C9.81,13.75 7,10 7,10l-6,8h22L14,6z")
 }
 
+val FilterIcon: ImageVector by lazy {
+    vectorIcon("Filter", "M10,18h4v-2h-4v2zM3,6v2h18V6H3zM6,13h12v-2H6v2z")
+}
+
+val LinkIcon: ImageVector by lazy {
+    vectorIcon(
+        "Link",
+        "M3.9,12c0,-1.71 1.39,-3.1 3.1,-3.1h4V7H7c-2.76,0 -5,2.24 -5,5s2.24,5 5,5h4v-1.9H7c-1.71,0 -3.1,-1.39 -3.1,-3.1z" +
+            "M8,13h8v-2H8v2z" +
+            "M17,7h-4v1.9h4c1.71,0 3.1,1.39 3.1,3.1s-1.39,3.1 -3.1,3.1h-4V17h4c2.76,0 5,-2.24 5,-5s-2.24,-5 -5,-5z",
+    )
+}
+
 val DownloadIcon: ImageVector by lazy {
     vectorIcon("Download", "M5,20h14v-2H5V20zM19,9h-4V3H9v6H5l7,7L19,9z")
 }

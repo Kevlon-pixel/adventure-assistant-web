@@ -66,7 +66,7 @@
     <string name="trips_sync_failed">Не удалось синхронизировать: %1$s</string>
     <string name="trips_load_failed">Не удалось загрузить поездки</string>
     <string name="trips_empty">Поездок пока нет</string>
-    <string name="trips_empty_hint">Создайте поездку кнопкой «Новая поездка» или подберите маршрут — звёздочка вверху экрана</string>
+    <string name="trips_empty_hint">Соберите поездку сами или подберите маршрут: приложение предложит места по вашим интересам</string>
 
     <!-- Профиль -->
     <string name="profile_interests">Интересы</string>
@@ -85,8 +85,6 @@
 
     <!-- Каталог -->
     <string name="catalog_search_hint">Название или описание</string>
-    <string name="catalog_show_list">Показать списком</string>
-    <string name="catalog_show_map">Показать на карте</string>
     <string name="catalog_slow">Каталог загружается слишком долго</string>
     <string name="catalog_failed">Не удалось загрузить каталог</string>
     <string name="catalog_nothing_found">Ничего не найдено</string>
@@ -302,4 +300,25 @@
     <string name="profile_reminders_when">Уведомление за %1$s до начала пункта поездки. Приходит, если у пункта задано время начала.</string>
     <string name="profile_reminder_lead">Напоминать заранее</string>
     <string name="reminder_lead_option">За %1$s</string>
+
+    <!-- Карточка места и фильтр каталога -->
+    <string name="place_about">О месте</string>
+    <string name="place_details">Сведения</string>
+    <string name="place_on_map">На карте</string>
+    <string name="place_open_in_hint">Яндекс Карты, 2ГИС или Google Карты</string>
+    <string name="action_read_more">Читать дальше</string>
+    <string name="action_collapse">Свернуть</string>
+    <string name="action_reset">Сбросить</string>
+    <string name="catalog_categories">Категории</string>
+    <string name="catalog_filter">Фильтр по категориям</string>
+    <string name="catalog_filter_remove">Убрать фильтр «%1$s»</string>
+
+    <!-- Вкладка карты и действия на экране поездок -->
+    <string name="tab_map">Карта</string>
+    <string name="map_places_failed">Не удалось загрузить места на карте</string>
+    <string name="map_slow">Карта загружается слишком долго</string>
+    <string name="map_failed">Не удалось открыть карту</string>
+    <string name="map_showing_part">Показаны %1$d самых известных мест из %2$d — приблизьте карту</string>
+    <string name="trips_new_hint">Собрать самому</string>
+    <string name="trips_plan_hint">По интересам и времени</string>
 </resources>

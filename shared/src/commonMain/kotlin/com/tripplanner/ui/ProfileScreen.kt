@@ -76,12 +76,12 @@ import com.tripplanner.res.profile_management
 import com.tripplanner.res.profile_moderator_panel
 import com.tripplanner.res.profile_moderator_panel_hint
 import com.tripplanner.res.profile_notifications_denied
-import com.tripplanner.res.profile_reminders
 import com.tripplanner.res.profile_reminder_lead
+import com.tripplanner.res.profile_reminders
 import com.tripplanner.res.profile_reminders_when
-import com.tripplanner.res.reminder_lead_option
 import com.tripplanner.res.profile_settings
 import com.tripplanner.res.profile_sign_in
+import com.tripplanner.res.reminder_lead_option
 import com.tripplanner.res.tab_profile
 import com.tripplanner.ui.base.Load
 import com.tripplanner.ui.base.StateViewModel
@@ -457,7 +457,7 @@ private fun Interests(state: ProfileState, model: ProfileViewModel) {
                 resetKey = state.categories.attempt,
             ) { ChipsSkeleton(count = 8) }
         } else {
-            InterestGroups(categories, state.interests, model::toggleInterest)
+            CategoryGroupChips(categories, state.interests, model::toggleInterest)
         }
     }
 }

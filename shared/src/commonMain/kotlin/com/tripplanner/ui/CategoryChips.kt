@@ -45,13 +45,14 @@ internal val CategoryGroup.icon: ImageVector
     }
 
 /**
- * Выбор интересов. Категории разложены по группам с подписью: в сплошном списке из
- * полутора десятков вариантов нужный легко пропустить, а три-четыре в группе видны сразу.
+ * Выбор категорий: интересы в профиле и в подборе маршрута, фильтр каталога. Категории
+ * разложены по группам с подписью: в сплошном списке из полутора десятков вариантов
+ * нужный легко пропустить, а три-четыре в группе видны сразу.
  *
  * @param selected slug'и выбранных категорий
  */
 @Composable
-internal fun InterestGroups(
+internal fun CategoryGroupChips(
     categories: List<Category>,
     selected: Collection<String>,
     onToggle: (String) -> Unit,

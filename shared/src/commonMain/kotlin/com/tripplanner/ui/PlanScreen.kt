@@ -301,7 +301,7 @@ private fun PlanForm(state: PlanState, options: PlanOptions, model: PlanViewMode
     }
 
     Section(stringResource(Res.string.plan_interests)) {
-        InterestGroups(options.categories, state.interests, model::toggleInterest)
+        CategoryGroupChips(options.categories, state.interests, model::toggleInterest)
     }
 
     Section(stringResource(Res.string.plan_transport)) {

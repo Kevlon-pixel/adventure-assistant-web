@@ -1,5 +1,7 @@
 package com.tripplanner.ui
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -179,7 +181,16 @@ private fun MainNavigation(signedIn: Boolean) {
         if (wasSignedIn && !signedIn) nav.popBackStack(HomeRoute, inclusive = false)
         wasSignedIn = signedIn
     }
-    NavHost(navController = nav, startDestination = HomeRoute) {
+    // Экраны сменяются сразу, как вкладки главного экрана: плавная подмена одного экрана
+    // другим здесь выглядела бы медленнее, чем само действие.
+    NavHost(
+        navController = nav,
+        startDestination = HomeRoute,
+        enterTransition = { EnterTransition.None },
+        exitTransition = { ExitTransition.None },
+        popEnterTransition = { EnterTransition.None },
+        popExitTransition = { ExitTransition.None },
+    ) {
         composable<HomeRoute> {
             HomeScreen(
                 onOpenTrip = { nav.navigate(TripRoute(it)) },

@@ -60,6 +60,16 @@ class CatalogRepository(private val store: LocalStore, private val api: Api) {
         return page
     }
 
+    /**
+     * Места на участке карты, от самых известных; не больше [limit]. В ответе есть общее число
+     * мест на участке — по нему видно, что показаны не все.
+     */
+    suspend fun searchArea(area: MapArea, categories: Collection<String>, limit: Int): PlacePage {
+        val page = api.places(query = null, categories, city = null, limit = limit, offset = 0, area = area)
+        withContext(io) { store.savePlaces(page.items) }
+        return page
+    }
+
     /** Карточка места: свежая с сервера, а без сети — сохранённая ранее. */
     suspend fun place(id: String): Place {
         val cached = withContext(io) { store.place(id) }

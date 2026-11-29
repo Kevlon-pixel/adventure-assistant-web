@@ -100,10 +100,13 @@ class Api(private val session: SessionStore, private val http: HttpClient = crea
         city: String?,
         limit: Int,
         offset: Int,
+        area: MapArea? = null,
     ): PlacePage = call(HttpMethod.Get, "/places", auth = false) {
         if (!query.isNullOrBlank()) parameter("q", query.trim())
         if (categories.isNotEmpty()) parameter("categories", categories.joinToString(","))
         if (city != null) parameter("city", city)
+        // Только места на участке карты; порядок по умолчанию — от самых известных.
+        if (area != null) parameter("bbox", area.toBbox())
         parameter("limit", limit)
         parameter("offset", offset)
     }

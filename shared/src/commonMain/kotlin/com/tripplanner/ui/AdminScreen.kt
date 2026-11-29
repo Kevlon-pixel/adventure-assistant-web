@@ -17,21 +17,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -63,7 +58,6 @@ import com.tripplanner.model.User
 import com.tripplanner.model.UserRole
 import com.tripplanner.res.Res
 import com.tripplanner.res.action_cancel
-import com.tripplanner.res.action_clear
 import com.tripplanner.res.action_close
 import com.tripplanner.res.admin_access
 import com.tripplanner.res.admin_current_server
@@ -395,21 +389,10 @@ fun UsersScreen(
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            OutlinedTextField(
+            SearchField(
                 value = state.query,
                 onValueChange = model::onQueryChange,
-                placeholder = { Text(stringResource(Res.string.users_search_hint)) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = if (state.query.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { model.onQueryChange("") }) {
-                            Icon(Icons.Default.Clear, contentDescription = stringResource(Res.string.action_clear))
-                        }
-                    }
-                } else {
-                    null
-                },
-                singleLine = true,
+                placeholder = stringResource(Res.string.users_search_hint),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
             LazyColumn(Modifier.fillMaxSize()) {

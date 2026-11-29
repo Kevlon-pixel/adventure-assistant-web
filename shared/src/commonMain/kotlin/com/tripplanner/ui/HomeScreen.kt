@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Place
@@ -28,6 +29,7 @@ import com.tripplanner.data.PushRepository
 import com.tripplanner.data.SessionStore
 import com.tripplanner.res.Res
 import com.tripplanner.res.tab_catalog
+import com.tripplanner.res.tab_map
 import com.tripplanner.res.tab_profile
 import com.tripplanner.res.tab_trips
 import kotlinx.coroutines.flow.SharingStarted
@@ -41,6 +43,7 @@ import org.jetbrains.compose.resources.stringResource
 private enum class HomeTab(val title: StringResource) {
     Trips(Res.string.tab_trips),
     Catalog(Res.string.tab_catalog),
+    Map(Res.string.tab_map),
     Profile(Res.string.tab_profile),
 }
 
@@ -68,7 +71,8 @@ fun HomeScreen(
                             Icon(
                                 when (item) {
                                     HomeTab.Trips -> Icons.Default.DateRange
-                                    HomeTab.Catalog -> Icons.Default.Place
+                                    HomeTab.Catalog -> Icons.AutoMirrored.Filled.List
+                                    HomeTab.Map -> Icons.Default.Place
                                     HomeTab.Profile -> Icons.Default.Person
                                 },
                                 contentDescription = null,
@@ -85,6 +89,7 @@ fun HomeScreen(
             when (tab) {
                 HomeTab.Trips -> TripsTab(onOpenTrip, onCreateTrip, onPlan)
                 HomeTab.Catalog -> CatalogTab(onOpenPlace)
+                HomeTab.Map -> MapTab(onOpenPlace)
                 HomeTab.Profile -> ProfileTab(onModeratorPanel, onAdminPanel, onSignIn)
             }
         }

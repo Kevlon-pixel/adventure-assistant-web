@@ -100,3 +100,41 @@ fun placesCount(count: Int): String {
     }
     return "$count $word"
 }
+
+// --- Часы работы ---
+
+// Часы работы приходят в записи OpenStreetMap: «Tu-Su 10:00-18:00; Mo off».
+private val HOURS_WORDS = mapOf(
+    "Mo" to "пн", "Tu" to "вт", "We" to "ср", "Th" to "чт", "Fr" to "пт", "Sa" to "сб", "Su" to "вс",
+    "Jan" to "янв", "Feb" to "фев", "Mar" to "мар", "Apr" to "апр", "May" to "май", "Jun" to "июн",
+    "Jul" to "июл", "Aug" to "авг", "Sep" to "сен", "Oct" to "окт", "Nov" to "ноя", "Dec" to "дек",
+    "PH" to "праздники", "off" to "выходной", "closed" to "выходной",
+    "sunrise" to "восход", "sunset" to "закат",
+)
+private val HOURS_WORD = Regex("[A-Za-z]+")
+private val HOURS_COMMA = Regex(",\\s*")
+private const val ALL_DAY = "00:00-24:00"
+
+/**
+ * Часы работы по-русски, по правилу на строку: «Вт–вс 10:00–18:00», «Пн выходной».
+ * Слова, которых нет в словаре, остаются как есть: запись бывает и с пояснениями.
+ */
+fun formatOpeningHours(raw: String): List<String> =
+    raw.split(';').map { it.trim() }.filter { it.isNotEmpty() }.map { rule ->
+        if (rule == "24/7") return@map "Круглосуточно"
+        // Правило без дней недели действует каждый день.
+        val daily = if (rule.first().isDigit()) "Mo-Su $rule" else rule
+        daily
+            .replace("Mo-Su", "ежедневно")
+            .replace(ALL_DAY, "круглосуточно")
+            .replace(HOURS_WORD) { word -> HOURS_WORDS[word.value] ?: word.value }
+            .replace("-", "–")
+            .replace(HOURS_COMMA, ", ")
+            .replaceFirstChar { it.uppercase() }
+    }
+
+/** Номера телефонов из одной строки: в каталоге их бывает несколько через «;». */
+fun splitPhones(raw: String): List<String> = raw.split(';', ',').map { it.trim() }.filter { it.isNotEmpty() }
+
+/** Адрес для набора номера: только цифры и ведущий плюс. */
+fun phoneUri(phone: String): String = "tel:" + phone.filter { it.isDigit() || it == '+' }

@@ -6,12 +6,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -20,25 +20,31 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,18 +59,20 @@ import com.tripplanner.data.TripRepository
 import com.tripplanner.model.Category
 import com.tripplanner.model.Place
 import com.tripplanner.res.Res
-import com.tripplanner.res.action_clear
+import com.tripplanner.res.action_done
+import com.tripplanner.res.action_reset
 import com.tripplanner.res.catalog_add_to_trip
 import com.tripplanner.res.catalog_added_to_trip
+import com.tripplanner.res.catalog_categories
 import com.tripplanner.res.catalog_empty
 import com.tripplanner.res.catalog_failed
+import com.tripplanner.res.catalog_filter
+import com.tripplanner.res.catalog_filter_remove
 import com.tripplanner.res.catalog_hidden
 import com.tripplanner.res.catalog_nothing_found
 import com.tripplanner.res.catalog_nothing_found_hint
 import com.tripplanner.res.catalog_pick_title
 import com.tripplanner.res.catalog_search_hint
-import com.tripplanner.res.catalog_show_list
-import com.tripplanner.res.catalog_show_map
 import com.tripplanner.res.catalog_slow
 import com.tripplanner.res.tab_catalog
 import com.tripplanner.ui.base.Page
@@ -87,7 +95,6 @@ data class CatalogState(
     val categories: List<Category>? = null,
     val categoriesLoading: Boolean = true,
     val places: PagedList<Place> = PagedList(),
-    val showMap: Boolean = false,
     val message: UiText? = null,
 ) {
     /** Есть ли у поиска условия: от этого зависит, как объяснять пустую выдачу. */
@@ -155,9 +162,13 @@ class CatalogViewModel(
         loader.reload()
     }
 
-    fun loadMore() = loader.loadMore()
+    fun clearCategories() {
+        if (current.selected.isEmpty()) return
+        update { it.copy(selected = emptySet()) }
+        loader.reload()
+    }
 
-    fun toggleMap() = update { it.copy(showMap = !it.showMap) }
+    fun loadMore() = loader.loadMore()
 
     /** Повторяет текущий поиск, а заодно загрузку категорий, если в прошлый раз она не удалась. */
     fun retry() {
@@ -233,22 +244,14 @@ internal fun CatalogScaffold(
     val state by model.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     MessageEffect(state.message, snackbar, model::messageShown)
+    var filtering by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = navigationIcon,
-                actions = {
-                    IconButton(onClick = model::toggleMap) {
-                        if (state.showMap) {
-                            Icon(Icons.AutoMirrored.Filled.List, stringResource(Res.string.catalog_show_list))
-                        } else {
-                            Icon(Icons.Default.LocationOn, stringResource(Res.string.catalog_show_map))
-                        }
-                    }
-                    actions()
-                },
+                actions = actions,
             )
         },
         floatingActionButton = floatingActionButton,
@@ -256,67 +259,120 @@ internal fun CatalogScaffold(
         contentWindowInsets = if (insideTab) TabInsets else ScaffoldDefaults.contentWindowInsets,
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            OutlinedTextField(
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+            SearchField(
                 value = state.query,
                 onValueChange = model::onQueryChange,
-                placeholder = { Text(stringResource(Res.string.catalog_search_hint)) },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = if (state.query.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { model.onQueryChange("") }) {
-                            Icon(Icons.Default.Clear, contentDescription = stringResource(Res.string.action_clear))
-                        }
-                    }
-                } else {
-                    null
-                },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                placeholder = stringResource(Res.string.catalog_search_hint),
+                modifier = Modifier.weight(1f),
             )
-            CategoryFilter(state, model::toggleCategory)
+            // Без справочника категорий фильтровать не по чему — кнопки нет.
+            if (!state.categories.isNullOrEmpty()) {
+                BadgedBox(
+                    badge = {
+                        if (state.selected.isNotEmpty()) Badge { Text("${state.selected.size}") }
+                    },
+                ) {
+                    FilledTonalIconButton(onClick = { filtering = true }) {
+                        Icon(FilterIcon, contentDescription = stringResource(Res.string.catalog_filter))
+                    }
+                }
+            }
+            }
+            SelectedCategories(
+                state.categories.orEmpty(), state.selected, model::toggleCategory, model::clearCategories,
+            )
+            Spacer(Modifier.height(8.dp))
+            PlaceList(state, model, onOpenPlace, placeAction)
+        }
+    }
 
-            if (state.showMap) {
-                PlannerMap(
-                    markers = state.places.items.map { MapMarker(it.id, it.lat, it.lon) },
-                    modifier = Modifier.fillMaxSize(),
-                    onMarkerClick = onOpenPlace,
-                )
-            } else {
-                PlaceList(state, model, onOpenPlace, placeAction)
+    if (filtering) {
+        CategoryFilterSheet(
+            categories = state.categories.orEmpty(),
+            selected = state.selected,
+            onToggle = model::toggleCategory,
+            onClear = model::clearCategories,
+            onDismiss = { filtering = false },
+        )
+    }
+}
+
+/**
+ * Выбранные категории под строкой поиска: по нажатию фильтр снимается. Пока ничего
+ * не выбрано, строки нет — выбор открывается кнопкой рядом с поиском.
+ */
+@Composable
+internal fun SelectedCategories(
+    categories: List<Category>,
+    selected: Set<String>,
+    onToggle: (String) -> Unit,
+    onClear: () -> Unit,
+) {
+    val chosen = categories.filter { it.slug in selected }
+    if (chosen.isEmpty()) return
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(top = 8.dp),
+    ) {
+        items(chosen, key = { it.slug }) { category ->
+            InputChip(
+                selected = true,
+                onClick = { onToggle(category.slug) },
+                label = { Text(category.name) },
+                trailingIcon = {
+                    Icon(
+                        Icons.Default.Close,
+                        contentDescription = stringResource(Res.string.catalog_filter_remove, category.name),
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+            )
+        }
+        if (chosen.size > 1) {
+            item(key = "reset") {
+                TextButton(onClick = onClear) { Text(stringResource(Res.string.action_reset)) }
             }
         }
     }
 }
 
+/**
+ * Окно выбора категорий. Категории видны все сразу и разложены по группам: чтобы найти
+ * нужную, достаточно взглянуть на три подписи, а не пролистывать строку из тринадцати.
+ * Выдача под окном обновляется по мере выбора. Тот же выбор — на вкладке карты.
+ */
 @Composable
-private fun CategoryFilter(state: CatalogState, onToggle: (String) -> Unit) {
-    val categories = state.categories
-    if (categories.isNullOrEmpty()) {
-        // Пока категории загружаются — заготовки; если получить их не удалось,
-        // строка фильтров не показывается (о сбое скажет список ниже).
-        if (state.categoriesLoading) {
-            // Отступы подобраны так, чтобы заготовки стояли там же, где появятся категории.
-            Skeleton(Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (width in listOf(180.dp, 80.dp, 140.dp)) {
-                        Bone(Modifier.width(width).height(32.dp), RoundedCornerShape(8.dp))
-                    }
-                }
-            }
-        }
-        return
-    }
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.padding(vertical = 8.dp),
+internal fun CategoryFilterSheet(
+    categories: List<Category>,
+    selected: Set<String>,
+    onToggle: (String) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
-        items(categories, key = { it.slug }) { category ->
-            FilterChip(
-                selected = category.slug in state.selected,
-                onClick = { onToggle(category.slug) },
-                label = { Text(category.name) },
-            )
+        Column(
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(stringResource(Res.string.catalog_categories), style = MaterialTheme.typography.titleLarge)
+            CategoryGroupChips(categories, selected, onToggle)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onClear, enabled = selected.isNotEmpty()) {
+                    Text(stringResource(Res.string.action_reset))
+                }
+                Spacer(Modifier.weight(1f))
+                Button(onClick = onDismiss) { Text(stringResource(Res.string.action_done)) }
+            }
         }
     }
 }

@@ -19,10 +19,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import com.tripplanner.data.MapArea
 import com.tripplanner.data.MapStyle
 import com.tripplanner.map.url
 import com.tripplanner.model.GeoPoint
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonArray
@@ -70,6 +73,8 @@ private val LABEL_FONT = listOf("Noto Sans Regular")
  * @param style вид карты; у поездки с сохранённой картой — тот, в котором она сохранена
  * @param compact карта занимает малую часть экрана: поля вокруг точек меньше, иначе на них
  *   уйдёт почти вся высота
+ * @param explore карта для обзора: камера за точками не следует, а стоит там, где её оставил
+ *   пользователь; при открытии — над [explore], и о каждом новом положении сообщает ему же
  */
 @Composable
 fun PlannerMap(
@@ -78,6 +83,7 @@ fun PlannerMap(
     route: List<List<Double>>? = null,
     style: MapStyle = LocalMapStyle.current,
     compact: Boolean = false,
+    explore: MapExplore? = null,
     onMarkerClick: ((String) -> Unit)? = null,
 ) {
     val markerColor = MaterialTheme.colorScheme.primary
@@ -89,10 +95,17 @@ fun PlannerMap(
     val first = markers.firstOrNull()
     val state = rememberMapState(
         baseStyle = BaseStyle.Uri(style.url),
-        initialCameraPosition = CameraPosition(
-            center = Position(longitude = first?.lon ?: 0.0, latitude = first?.lat ?: 0.0),
-            zoom = if (first != null) 13.0 else 1.0,
-        ),
+        initialCameraPosition = if (explore != null) {
+            CameraPosition(
+                center = Position(longitude = explore.center.lon, latitude = explore.center.lat),
+                zoom = explore.zoom,
+            )
+        } else {
+            CameraPosition(
+                center = Position(longitude = first?.lon ?: 0.0, latitude = first?.lat ?: 0.0),
+                zoom = if (first != null) 13.0 else 1.0,
+            )
+        },
     ) {
         if (routeJson != null) {
             val routeSource = rememberGeoJsonSource(GeoJsonData.JsonString(routeJson))
@@ -152,7 +165,30 @@ fun PlannerMap(
         val lats = markers.map { it.lat } + route.orEmpty().map { it[1] }
         if (lons.isEmpty()) null else listOf(lons.min(), lats.min(), lons.max(), lats.max())
     }
-    LaunchedEffect(state, bounds, compact) {
+    val currentExplore = rememberUpdatedState(explore)
+    LaunchedEffect(state, explore != null) {
+        if (explore == null) return@LaunchedEffect
+        // Положение сообщается, когда карта остановилась: во время движения оно меняется каждый кадр.
+        snapshotFlow { if (state.isCameraMoving) null else state.viewport }
+            .filterNotNull()
+            .distinctUntilChanged()
+            .collect { viewport ->
+                val bounds = viewport.visibleBounds
+                val center = viewport.cameraPosition.center
+                currentExplore.value?.onMove?.invoke(
+                    GeoPoint(lat = center.latitude, lon = center.longitude),
+                    viewport.cameraPosition.zoom,
+                    MapArea(
+                        west = bounds.southwest.longitude,
+                        south = bounds.southwest.latitude,
+                        east = bounds.northeast.longitude,
+                        north = bounds.northeast.latitude,
+                    ),
+                )
+            }
+    }
+    LaunchedEffect(state, bounds, compact, explore != null) {
+        if (explore != null) return@LaunchedEffect
         val (west, south, east, north) = bounds ?: return@LaunchedEffect
         if (west == east && south == north) {
             state.animateCamera(CameraUpdate(center = Position(longitude = west, latitude = south), zoom = 14.0))
@@ -167,6 +203,13 @@ fun PlannerMap(
 
     MaplibreMap(modifier = modifier, state = state)
 }
+
+/**
+ * Обзор карты: где она открывается и куда сообщает о своём положении.
+ *
+ * @property onMove центр, масштаб и видимый участок после того, как карта остановилась
+ */
+class MapExplore(val center: GeoPoint, val zoom: Double, val onMove: (GeoPoint, Double, MapArea) -> Unit)
 
 /**
  * Карта для выбора точки: метка стоит в центре, карта двигается под ней.
