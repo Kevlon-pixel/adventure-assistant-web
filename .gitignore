@@ -17,3 +17,6 @@ node_modules/
 !*.xcodeproj/project.xcworkspace/
 !*.xcworkspace/contents.xcworkspacedata
 **/xcshareddata/WorkspaceSettings.xcsettings
+
+# Конфигурация Firebase для приложения: привязана к конкретному проекту Firebase.
+google-services.json
