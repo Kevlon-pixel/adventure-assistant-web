@@ -11,27 +11,21 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -176,11 +170,11 @@ fun PlaceScreen(
         bottomBar = {
             if (place != null) {
                 when {
-                    tripId != null && dayIndex != null -> AddBar(
+                    tripId != null && dayIndex != null -> PinnedActionBar(
                         stringResource(Res.string.place_add_to_day, dayIndex + 1),
                     ) { model.addToTrip(tripId, dayIndex) }
                     // Без единой поездки добавлять некуда — кнопка не показывается.
-                    state.trips.isNotEmpty() -> AddBar(stringResource(Res.string.catalog_add_to_trip)) {
+                    state.trips.isNotEmpty() -> PinnedActionBar(stringResource(Res.string.catalog_add_to_trip)) {
                         choosingTrip = true
                     }
                 }
@@ -270,35 +264,6 @@ fun PlaceScreen(
 
 // Сколько нужно прокрутить, чтобы название появилось в шапке: фотография и само название.
 private const val TITLE_SCROLL_PX = 700
-
-/** Закреплённая внизу кнопка главного действия. */
-@Composable
-private fun AddBar(label: String, onClick: () -> Unit) {
-    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 8.dp) {
-        Button(
-            onClick = onClick,
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp),
-        ) {
-            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-            Text(label, Modifier.padding(start = 8.dp))
-        }
-    }
-}
-
-/** Короткое сведение под названием: значок и одно-два слова. */
-@Composable
-private fun MetaPill(icon: ImageVector, text: String) {
-    Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Row(
-            modifier = Modifier.padding(start = 10.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-            Text(text, style = MaterialTheme.typography.labelLarge)
-        }
-    }
-}
 
 /** Описание места. Длинное показывается началом и раскрывается по нажатию. */
 @Composable

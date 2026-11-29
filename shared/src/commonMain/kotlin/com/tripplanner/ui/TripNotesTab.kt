@@ -1,6 +1,7 @@
 package com.tripplanner.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -8,19 +9,27 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,12 +37,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.tripplanner.data.MAX_NOTE_PHOTOS
 import com.tripplanner.model.TripNote
 import com.tripplanner.res.Res
 import com.tripplanner.res.action_cancel
 import com.tripplanner.res.action_save
+import com.tripplanner.res.note_actions
 import com.tripplanner.res.notes_add
 import com.tripplanner.res.notes_delete
 import com.tripplanner.res.notes_dialog_title
@@ -56,7 +67,7 @@ internal fun NotesTab(state: TripState, model: TripViewModel) {
     Column(Modifier.fillMaxSize().imePadding()) {
         LazyColumn(
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (notes.isNullOrEmpty()) {
@@ -88,34 +99,47 @@ internal fun NotesTab(state: TripState, model: TripViewModel) {
             }
         }
 
-        // Новая заметка: прикреплённые снимки, затем кнопки фото, текст и отправка.
-        if (state.draftPhotos.isNotEmpty() || (state.importingPhotos && edit == null)) {
-            PhotoStrip(
-                photos = state.draftPhotos,
-                size = 64.dp,
-                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
-                onClick = { viewing = it },
-                onRemove = model::removeDraftPhoto,
-                loading = state.importingPhotos,
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PhotoButtons(enabled = state.canAddDraftPhoto) { files, fromCamera ->
-                model.importPhotos(files, temporary = fromCamera, target = PhotoTarget.Draft)
-            }
-            OutlinedTextField(
-                value = state.draftText,
-                onValueChange = model::setDraftText,
-                placeholder = { Text(stringResource(Res.string.notes_new)) },
-                maxLines = 4,
-                modifier = Modifier.weight(1f),
-            )
-            // Заметка может состоять из одних фотографий.
-            IconButton(onClick = model::sendDraft, enabled = state.canSendDraft) {
-                Icon(Icons.Default.Add, contentDescription = stringResource(Res.string.notes_add))
+        // Новая заметка — закреплённая внизу плашка: прикреплённые снимки, текст,
+        // кнопки фото и отправка.
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 8.dp) {
+            Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(top = 4.dp, bottom = 8.dp)) {
+                if (state.draftPhotos.isNotEmpty() || (state.importingPhotos && edit == null)) {
+                    PhotoStrip(
+                        photos = state.draftPhotos,
+                        size = 64.dp,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                        onClick = { viewing = it },
+                        onRemove = model::removeDraftPhoto,
+                        loading = state.importingPhotos,
+                    )
+                }
+                TextField(
+                    value = state.draftText,
+                    onValueChange = model::setDraftText,
+                    placeholder = { Text(stringResource(Res.string.notes_new)) },
+                    maxLines = 4,
+                    // Поле без рамки и подчёркивания: его границы задаёт сама плашка.
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PhotoButtons(enabled = state.canAddDraftPhoto) { files, fromCamera ->
+                        model.importPhotos(files, temporary = fromCamera, target = PhotoTarget.Draft)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    // Заметка может состоять из одних фотографий.
+                    Button(onClick = model::sendDraft, enabled = state.canSendDraft) {
+                        Text(stringResource(Res.string.notes_add))
+                    }
+                }
             }
         }
     }
@@ -126,29 +150,63 @@ internal fun NotesTab(state: TripState, model: TripViewModel) {
     viewing?.let { photo -> PhotoViewer(photo, onDismiss = { viewing = null }) }
 }
 
+/** Заметка: когда написана, текст и снимки. Правка и удаление — в меню. */
 @Composable
 private fun NoteCard(note: TripNote, onEdit: () -> Unit, onDelete: () -> Unit, onPhoto: (String) -> Unit) {
+    var menuOpen by remember { mutableStateOf(false) }
     ContentCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(bottom = if (note.photos.isNotEmpty()) 12.dp else 0.dp)) {
-            Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.Top) {
-                // У заметки из одних фотографий текста нет — место под него не занимается.
-                if (note.text.isNotBlank()) {
-                    Text(note.text, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
-                } else {
-                    Spacer(Modifier.weight(1f))
+        Column(Modifier.padding(bottom = 16.dp)) {
+            Row(Modifier.padding(start = 16.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    formatMoment(note.createdAt).orEmpty(),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Box {
+                    IconButton(onClick = { menuOpen = true }) {
+                        Icon(
+                            Icons.Default.MoreVert,
+                            contentDescription = stringResource(Res.string.note_actions),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.notes_edit)) },
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            onClick = {
+                                menuOpen = false
+                                onEdit()
+                            },
+                        )
+                        val danger = MaterialTheme.colorScheme.error
+                        DropdownMenuItem(
+                            text = { Text(stringResource(Res.string.notes_delete), color = danger) },
+                            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = danger) },
+                            onClick = {
+                                menuOpen = false
+                                onDelete()
+                            },
+                        )
+                    }
                 }
-                IconButton(onClick = onEdit) {
-                    Icon(Icons.Default.Edit, contentDescription = stringResource(Res.string.notes_edit))
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = stringResource(Res.string.notes_delete))
-                }
+            }
+            // У заметки из одних фотографий текста нет — место под него не занимается.
+            if (note.text.isNotBlank()) {
+                Text(
+                    note.text,
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
             }
             if (note.photos.isNotEmpty()) {
                 PhotoStrip(
                     photos = note.photos,
                     size = 96.dp,
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(
+                        start = 16.dp, end = 16.dp, top = if (note.text.isNotBlank()) 12.dp else 0.dp,
+                    ),
                     onClick = onPhoto,
                 )
             }

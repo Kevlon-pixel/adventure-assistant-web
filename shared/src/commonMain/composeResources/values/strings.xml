@@ -222,8 +222,6 @@
     <string name="plan_tab_travel">%1$s в пути</string>
     <string name="plan_tab_add">Добавить место</string>
     <string name="plan_tab_move_title">Перенести на день</string>
-    <string name="item_up">Выше</string>
-    <string name="item_down">Ниже</string>
     <string name="item_actions">Действия</string>
     <string name="item_time">Время начала</string>
     <string name="item_move_day">Перенести на другой день</string>
@@ -321,4 +319,9 @@
     <string name="map_showing_part">Показаны %1$d самых известных мест из %2$d — приблизьте карту</string>
     <string name="trips_new_hint">Собрать самому</string>
     <string name="trips_plan_hint">По интересам и времени</string>
+
+    <!-- Экран поездки -->
+    <string name="item_swap">Поменять местами</string>
+    <string name="trip_actions">Действия с поездкой</string>
+    <string name="note_actions">Действия с заметкой</string>
 </resources>

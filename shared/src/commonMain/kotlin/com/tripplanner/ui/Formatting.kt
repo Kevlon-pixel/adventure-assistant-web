@@ -5,12 +5,14 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.daysUntil
 import kotlinx.datetime.plus
+import kotlinx.datetime.toLocalDateTime
 import kotlinx.datetime.todayIn
 
 // Форматы дат, длительностей, расстояний и склонение слов. Это правила русского языка,
@@ -40,6 +42,15 @@ fun formatDateRange(start: LocalDate, end: LocalDate): String = when {
         "${start.day}–${end.day} ${MONTHS_GENITIVE[end.month.ordinal]} ${end.year}"
     start.year == end.year -> "${start.dayMonth()} – ${end.dayMonth()} ${end.year}"
     else -> "${start.dayMonth()} ${start.year} – ${end.dayMonth()} ${end.year}"
+}
+
+/**
+ * Момент времени из записи ISO 8601 по часам устройства: «29 ноября, 16:20».
+ * null — запись не разобрать; тогда дата просто не показывается.
+ */
+fun formatMoment(iso: String, zone: TimeZone = TimeZone.currentSystemDefault()): String? {
+    val local = runCatching { Instant.parse(iso).toLocalDateTime(zone) }.getOrNull() ?: return null
+    return "${local.date.dayMonth()}, ${formatTime(local.time)}"
 }
 
 /** Дни поездки по порядку: индекс в списке — это номер дня, которым помечены пункты расписания. */

@@ -234,15 +234,17 @@ fun PlaceRowSkeleton() {
 
 @Composable
 fun PlannedItemSkeleton() {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Bone(Modifier.size(28.dp), CircleShape)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            BoneLine(0.6f, 18.dp)
-            BoneLine(0.3f)
+    ContentCard(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Bone(Modifier.size(56.dp), RoundedCornerShape(12.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                BoneLine(0.6f, 18.dp)
+                BoneLine(0.3f)
+            }
         }
     }
 }

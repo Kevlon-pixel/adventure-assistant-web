@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -78,7 +79,7 @@ internal fun MapTab(state: TripState, model: TripViewModel, onOpenPlace: (String
 
     Column(Modifier.fillMaxSize()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -90,21 +91,21 @@ internal fun MapTab(state: TripState, model: TripViewModel, onOpenPlace: (String
                 )
             }
             when (route) {
-                is RouteState.Ready -> Text(
-                    stringResource(
+                is RouteState.Ready -> MetaPill(
+                    icon = ClockIcon,
+                    text = stringResource(
                         // Сервер остался без маршрутизатора и соединил точки отрезками.
                         if (route.route.approximate) Res.string.route_summary_approximate else Res.string.route_summary,
                         formatDistance(route.route.distanceM),
                         formatDurationSeconds(route.route.durationS),
                     ),
-                    style = MaterialTheme.typography.bodyMedium,
                 )
                 is RouteState.Failed -> Text(
                     route.reason.resolve(),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.error,
                 )
-                RouteState.Loading -> Skeleton { Bone(Modifier.width(120.dp).height(14.dp)) }
+                RouteState.Loading -> Skeleton { Bone(Modifier.width(140.dp).height(32.dp), CircleShape) }
                 RouteState.None -> Unit
             }
         }

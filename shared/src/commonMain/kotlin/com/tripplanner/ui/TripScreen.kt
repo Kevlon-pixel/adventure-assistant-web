@@ -1,22 +1,33 @@
 package com.tripplanner.ui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryScrollableTabRow
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Tab
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -39,6 +50,8 @@ import com.tripplanner.res.Res
 import com.tripplanner.res.action_cancel
 import com.tripplanner.res.action_delete
 import com.tripplanner.res.day_number
+import com.tripplanner.res.plan_tab_add
+import com.tripplanner.res.trip_actions
 import com.tripplanner.res.trip_delete
 import com.tripplanner.res.trip_delete_text
 import com.tripplanner.res.trip_delete_title
@@ -58,6 +71,10 @@ private enum class TripTab(val title: StringResource) {
     Notes(Res.string.trip_tab_notes),
 }
 
+/**
+ * Экран поездки. В шапке — название и даты; редкие действия (изменить, удалить) убраны в меню.
+ * Ниже переключатель разделов и лента дней; у плана главное действие закреплено внизу.
+ */
 @Composable
 fun TripScreen(
     tripId: String,
@@ -72,30 +89,67 @@ fun TripScreen(
     val state by model.state.collectAsStateWithLifecycle()
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
     var confirmingDelete by remember { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
     // Поездку удалили (здесь или на другом устройстве) — экран закрывается.
     LaunchedEffect(state.missing) { if (state.missing) onBack() }
 
     val snackbar = remember { SnackbarHostState() }
     MessageEffect(state.message, snackbar, model::messageShown)
     val trip = state.trip
+    val tab = TripTab.entries[tabIndex]
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text(trip?.title.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                title = {
+                    if (trip != null) {
+                        Column {
+                            Text(trip.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                formatDateRange(trip.startDate, trip.endDate),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                },
                 navigationIcon = { BackButton(onBack) },
                 actions = {
                     if (trip != null) {
-                        IconButton(onClick = onEdit) {
-                            Icon(Icons.Default.Edit, contentDescription = stringResource(Res.string.trip_edit))
-                        }
-                        IconButton(onClick = { confirmingDelete = true }) {
-                            Icon(Icons.Default.Delete, contentDescription = stringResource(Res.string.trip_delete))
+                        Box {
+                            IconButton(onClick = { menuOpen = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = stringResource(Res.string.trip_actions))
+                            }
+                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(Res.string.trip_edit)) },
+                                    leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                                    onClick = {
+                                        menuOpen = false
+                                        onEdit()
+                                    },
+                                )
+                                val danger = MaterialTheme.colorScheme.error
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(Res.string.trip_delete), color = danger) },
+                                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = danger) },
+                                    onClick = {
+                                        menuOpen = false
+                                        confirmingDelete = true
+                                    },
+                                )
+                            }
                         }
                     }
                 },
             )
+        },
+        bottomBar = {
+            // Добавить место — главное действие плана; на карте и в заметках его нет.
+            if (trip != null && tab == TripTab.Plan) {
+                PinnedActionBar(stringResource(Res.string.plan_tab_add)) { onAddPlace(state.day) }
+            }
         },
     ) { padding ->
         if (trip == null) {
@@ -108,16 +162,21 @@ fun TripScreen(
             ) { PlannedItemsSkeleton() }
             return@Scaffold
         }
-        val tab = TripTab.entries[tabIndex]
 
         Column(Modifier.fillMaxSize().padding(padding)) {
-            PrimaryTabRow(selectedTabIndex = tabIndex) {
+            SingleChoiceSegmentedButtonRow(
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
+            ) {
                 TripTab.entries.forEachIndexed { index, item ->
-                    Tab(
+                    SegmentedButton(
                         selected = index == tabIndex,
                         onClick = { tabIndex = index },
-                        text = { Text(stringResource(item.title)) },
-                    )
+                        shape = SegmentedButtonDefaults.itemShape(index, TripTab.entries.size),
+                        // Галочка у выбранного сдвигала бы подпись — выбор и так виден по заливке.
+                        icon = {},
+                    ) {
+                        Text(stringResource(item.title))
+                    }
                 }
             }
             // Заметки относятся ко всей поездке, поэтому календарь дней над ними не показывается.
@@ -125,7 +184,7 @@ fun TripScreen(
                 DayStrip(state.days, state.day, onSelect = model::selectDay)
             }
             when (tab) {
-                TripTab.Plan -> PlanTab(state, model, onAddPlace = { onAddPlace(state.day) }, onOpenPlace = onOpenPlace)
+                TripTab.Plan -> PlanTab(state, model, onOpenPlace = onOpenPlace)
                 TripTab.Map -> MapTab(state, model, onOpenPlace)
                 TripTab.Notes -> NotesTab(state, model)
             }
@@ -141,7 +200,7 @@ fun TripScreen(
                 TextButton(onClick = {
                     confirmingDelete = false
                     model.delete()
-                }) { Text(stringResource(Res.string.action_delete)) }
+                }) { Text(stringResource(Res.string.action_delete), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { confirmingDelete = false }) { Text(stringResource(Res.string.action_cancel)) }
@@ -153,28 +212,45 @@ fun TripScreen(
 /** Календарь поездки: лента дней, выбранный день определяет содержимое плана и карты. */
 @Composable
 private fun DayStrip(days: List<LocalDate>, selected: Int, onSelect: (Int) -> Unit) {
-    PrimaryScrollableTabRow(selectedTabIndex = selected, edgePadding = 8.dp) {
-        days.forEachIndexed { index, date ->
-            Tab(
-                selected = index == selected,
+    val listState = rememberLazyListState()
+    // Выбранный день должен быть виден, даже если он далеко в ленте.
+    LaunchedEffect(selected, days.size) {
+        if (selected in days.indices) listState.animateScrollToItem(selected)
+    }
+    LazyRow(
+        state = listState,
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(bottom = 8.dp),
+    ) {
+        itemsIndexed(days) { index, date ->
+            val chosen = index == selected
+            val colors = MaterialTheme.colorScheme
+            Surface(
                 onClick = { onSelect(index) },
-                text = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(stringResource(Res.string.day_number, index + 1))
-                        Text(date.weekdayDayMonth(), style = MaterialTheme.typography.labelSmall)
-                    }
-                },
-            )
+                shape = RoundedCornerShape(16.dp),
+                color = if (chosen) colors.primary else colors.surfaceContainerLow,
+                contentColor = if (chosen) colors.onPrimary else colors.onSurface,
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(stringResource(Res.string.day_number, index + 1), style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        date.weekdayDayMonth(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (chosen) colors.onPrimary.copy(alpha = 0.85f) else colors.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
 internal fun PlannedItemsSkeleton() {
-    Column {
-        repeat(3) {
-            PlannedItemSkeleton()
-            HorizontalDivider()
-        }
+    Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        repeat(3) { PlannedItemSkeleton() }
     }
 }
