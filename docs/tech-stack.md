@@ -5,9 +5,9 @@
 
 | Технология | Версия | Роль |
 |---|---|---|
-| Kotlin | 2.4.20 | Язык приложения |
-| Kotlin Multiplatform | 2.4.20 | Общий код для Android и iOS |
-| Compose Multiplatform | 1.12.1 | Интерфейс |
+| Kotlin | 2.4.21 | Язык приложения |
+| Kotlin Multiplatform | 2.4.21 | Общий код для Android и iOS |
+| Compose Multiplatform | 1.12.2 | Интерфейс |
 | Material 3 | 1.12.0-alpha03 | Компоненты интерфейса |
 | Navigation Compose | 2.10.0 | Навигация между экранами |
 | Lifecycle (ViewModel) | 2.11.0 | Состояние экранов |
@@ -18,6 +18,7 @@
 | SQLDelight | 2.4.1 | Локальная база SQLite с типобезопасными запросами |
 | Multiplatform Settings | 1.3.0 | Хранение сессии |
 | MapLibre Compose | 0.20.0 | Карта |
+| FileKit | 0.17.1 | Выбор фото из галереи, съёмка камерой, сжатие изображений, файлы приложения |
 | Coil | 3.6.3 | Загрузка изображений |
 | Android Gradle Plugin | 9.3.1 | Сборка Android |
 | Gradle | 9.7.1 | Система сборки |

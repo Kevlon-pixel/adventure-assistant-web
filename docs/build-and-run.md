@@ -54,6 +54,14 @@ make install   # собрать и установить на подключён�
 
 Общий код под iOS компилируется; сборка приложения в Xcode не выполнялась.
 
+## Секреты
+
+| Файл | Что это | Секрет на GitHub |
+|---|---|---|
+| `androidApp/google-services.json` | Конфигурация Firebase для приложения | `GOOGLE_SERVICES_JSON` |
+
+Файл исключён из git. Правила — в [conventions.md](conventions.md#секреты).
+
 ## Настройки сборки
 
 - Версии библиотек — `gradle/libs.versions.toml`.
