@@ -65,6 +65,8 @@ shared/src/commonMain/
 │   │   ├── TripRepository.kt   поездки, пункты, заметки
 │   │   ├── CatalogRepository.kt каталог и управление им, маршруты, подбор плана
 │   │   ├── OfflineMaps.kt      карты поездок для работы без сети
+│   │   ├── Environments.kt     серверы-окружения, зашитые в сборку
+│   │   ├── AdminRepository.kt  пользователи и роли
 │   │   └── AppGraph.kt         сборка всех объектов, вход и выход
 │   └── ui/                     экраны и их модели состояния
 └── sqldelight/…/Schema.sq      схема и запросы локальной базы
