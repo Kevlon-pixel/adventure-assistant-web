@@ -3,12 +3,20 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     alias(libs.plugins.androidApplication)
     alias(libs.plugins.composeCompiler)
+    // Читает androidApp/google-services.json и передаёт приложению настройки проекта Firebase.
+    alias(libs.plugins.googleServices)
 }
 
 dependencies {
     implementation(projects.shared)
     implementation(libs.androidx.activity.compose)
     implementation(libs.compose.foundation)
+    implementation(libs.kotlinx.coroutines.core)
+
+    // Push-уведомления. Firebase есть только на Android, поэтому живёт в этом модуле,
+    // а не в общем коде.
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.messaging)
 }
 
 android {
@@ -16,7 +24,9 @@ android {
     compileSdk = libs.versions.android.compileSdk.get().toInt()
 
     defaultConfig {
-        applicationId = "com.tripplanner"
+        // Идентификатор приложения совпадает с тем, что зарегистрирован в проекте Firebase:
+        // иначе служба уведомлений не выдаст токен. Пакет кода при этом остаётся com.tripplanner.
+        applicationId = "my.adventure.project"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1
