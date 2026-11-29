@@ -91,6 +91,12 @@ class ServerContractTest {
         val resynced = api.sync(SyncRequest(synced.cursor, emptyList(), emptyList(), listOf(withPhoto)))
         assertEquals(listOf(photoUrl), resynced.notes.single().photos)
 
+        // Устройство для напоминаний: регистрация и снятие с регистрации
+        api.registerDevice("contract-device-token", "android", "Europe/Kaliningrad")
+        api.registerDevice("contract-device-token", "android", "Europe/Moscow")
+        api.unregisterDevice("contract-device-token")
+        assertEquals(422, assertFailsWith<ApiException> { api.registerDevice("t", "android", "Mars/Olympus") }.status)
+
         // Маршрут и рекомендации
         val start = GeoPoint(city.lat, city.lon)
         val route = api.route(RouteRequest("foot", listOf(start, GeoPoint(place.lat, place.lon))))
