@@ -3,7 +3,9 @@ package com.tripplanner
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.russhwolf.settings.MapSettings
 import com.tripplanner.data.Api
+import com.tripplanner.data.LOCAL_PHOTO_PREFIX
 import com.tripplanner.data.LocalStore
+import com.tripplanner.data.PhotoStore
 import com.tripplanner.data.SessionStore
 import com.tripplanner.data.SyncManager
 import com.tripplanner.data.TripRepository
@@ -29,6 +31,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
+import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -46,18 +49,56 @@ import kotlinx.datetime.LocalDate
  * локальные правки поездок и обмен изменениями с сервером.
  */
 class DataLayerTest {
-    /** Собирает слой данных. [server] отвечает на запрос синхронизации. */
-    private class Env(server: (SyncRequest) -> SyncResponse?) {
+    /** Хранилище фотографий в памяти вместо файлов устройства. */
+    private class MemoryPhotoStore : PhotoStore {
+        val files = mutableMapOf<String, ByteArray>()
+        private var counter = 0
+
+        override suspend fun save(bytes: ByteArray): String =
+            "$LOCAL_PHOTO_PREFIX${++counter}.jpg".also { files[it] = bytes }
+
+        override suspend fun read(ref: String): ByteArray? = files[ref]
+
+        override suspend fun delete(ref: String) {
+            files.remove(ref)
+        }
+
+        override suspend fun clear() = files.clear()
+
+        override fun displayUrl(ref: String): String = "memory://$ref"
+    }
+
+    /**
+     * Собирает слой данных. [server] отвечает на запрос синхронизации (null — ошибка сервера),
+     * [upload] — на загрузку фотографии: возвращает код ответа либо бросает исключение,
+     * изображая обрыв связи.
+     */
+    private class Env(
+        val upload: () -> HttpStatusCode = { HttpStatusCode.Created },
+        server: (SyncRequest) -> SyncResponse?,
+    ) {
         val requests = mutableListOf<SyncRequest>()
         val urls = mutableListOf<String>()
         val authHeaders = mutableListOf<String?>()
+        var uploads = 0
+        val photos = MemoryPhotoStore()
         val store = LocalStore(JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { AppDatabase.Schema.create(it) })
         val session = SessionStore(MapSettings()).apply {
             serverUrl = "http://test"
             saveTokens(TokenPair("access", "refresh"))
             saveUser(User("user-1", "a@example.com", "Анна", "user"))
         }
+        private val json = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
         private val engine = MockEngine { request ->
+            if (request.url.encodedPath.endsWith("/uploads/images")) {
+                val status = upload()
+                uploads++
+                return@MockEngine if (status == HttpStatusCode.Created) {
+                    respond("""{"url":"/media/user-1/photo-$uploads.jpg"}""", status, json)
+                } else {
+                    respond("""{"detail":"rejected"}""", status, json)
+                }
+            }
             val body = AppJson.decodeFromString(SyncRequest.serializer(), request.body.toByteArray().decodeToString())
             requests += body
             urls += request.url.toString()
@@ -66,19 +107,16 @@ class DataLayerTest {
             if (response == null) {
                 respondError(HttpStatusCode.InternalServerError)
             } else {
-                respond(
-                    AppJson.encodeToString(SyncResponse.serializer(), response),
-                    HttpStatusCode.OK,
-                    headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
-                )
+                respond(AppJson.encodeToString(SyncResponse.serializer(), response), HttpStatusCode.OK, json)
             }
         }
+
         // Фоновая синхронизация после каждой правки в тестах отключена (область уже отменена):
         // момент обмена с сервером тест выбирает сам, вызывая syncNow().
         val sync = SyncManager(
-            store, Api(session, createHttpClient(engine)), session, CoroutineScope(Job().apply { cancel() }),
+            store, Api(session, createHttpClient(engine)), session, photos, CoroutineScope(Job().apply { cancel() }),
         )
-        val trips = TripRepository(store, sync)
+        val trips = TripRepository(store, sync, photos)
     }
 
     /** Сервер, который принимает всё присланное и возвращает это же как подтверждение. */
@@ -96,7 +134,7 @@ class DataLayerTest {
 
     @Test
     fun localEditsAreSentAndConfirmed() = runTest {
-        val env = Env(echoServer(cursor = 42))
+        val env = Env(server = echoServer(cursor = 42))
         val tripId = env.trips.saveTrip(null, "  Калининград  ", "", start, LocalDate(2027, 5, 3))
         env.trips.addPlace(tripId, museum, dayIndex = 0)
         env.trips.saveNote(null, tripId, "Купить билеты")
@@ -222,7 +260,7 @@ class DataLayerTest {
 
     @Test
     fun itemsCanBeReorderedAndMovedBetweenDays() = runTest {
-        val env = Env(echoServer())
+        val env = Env(server = echoServer())
         val tripId = env.trips.saveTrip(null, "Поездка", null, start, LocalDate(2027, 5, 2))
         env.trips.addPlace(tripId, museum, 0)
         env.trips.addPlace(tripId, gate, 0)
@@ -250,7 +288,7 @@ class DataLayerTest {
 
     @Test
     fun shorteningTripKeepsItemsOnLastDay() = runTest {
-        val env = Env(echoServer())
+        val env = Env(server = echoServer())
         val tripId = env.trips.saveTrip(null, "Поездка", null, start, LocalDate(2027, 5, 3))
         env.trips.addPlace(tripId, museum, 0)
         env.trips.addPlace(tripId, gate, 2)
@@ -264,7 +302,7 @@ class DataLayerTest {
 
     @Test
     fun deletedTripDisappearsButIsStillSentToServer() = runTest {
-        val env = Env(echoServer())
+        val env = Env(server = echoServer())
         val tripId = env.trips.saveTrip(null, "Поездка", null, start, start)
         env.sync.syncNow()
 
@@ -280,7 +318,7 @@ class DataLayerTest {
 
     @Test
     fun planBecomesEditableTrip() = runTest {
-        val env = Env(echoServer())
+        val env = Env(server = echoServer())
         val plan = Plan(
             profile = "foot",
             days = listOf(
@@ -306,10 +344,103 @@ class DataLayerTest {
 
     @Test
     fun logoutRequiresNoSyncWhenSignedOut() = runTest {
-        val env = Env(echoServer())
+        val env = Env(server = echoServer())
         env.session.clear()
         // Без входа синхронизация не выполняется и на сервер не ходит.
         assertFalse(env.sync.syncNow())
         assertTrue(env.requests.isEmpty())
+    }
+
+    // --- Фотографии заметок ---
+
+    private val jpeg = byteArrayOf(1, 2, 3)
+
+    @Test
+    fun photosAreUploadedBeforeNoteIsSent() = runTest {
+        val env = Env(server = echoServer())
+        val tripId = env.trips.saveTrip(null, "Поездка", null, start, start)
+        val first = env.photos.save(jpeg)
+        val second = env.photos.save(jpeg)
+        env.trips.saveNote(null, tripId, "Закат на косе", listOf(first, second))
+
+        assertTrue(env.sync.syncNow())
+
+        // На сервер ушли оба снимка, а в заметке — только серверные ссылки, в том же порядке.
+        assertEquals(2, env.uploads)
+        val expected = listOf("/media/user-1/photo-1.jpg", "/media/user-1/photo-2.jpg")
+        assertEquals(expected, env.requests.single().notes.single().photos)
+        assertEquals(expected, env.trips.observeNotes(tripId).first().single().photos)
+        // Файлы с устройства убраны: дальше снимки показываются с сервера.
+        assertTrue(env.photos.files.isEmpty())
+    }
+
+    @Test
+    fun noteWithPhotoWaitsForNetwork() = runTest {
+        var online = false
+        val env = Env(upload = { if (online) HttpStatusCode.Created else throw IOException("offline") }, server = echoServer())
+        val tripId = env.trips.saveTrip(null, "Поездка", null, start, start)
+        val photo = env.photos.save(jpeg)
+        env.trips.saveNote(null, tripId, "Без сети", listOf(photo))
+
+        assertFalse(env.sync.syncNow())
+
+        // Ничего не отправлено и не потеряно: заметка и файл ждут связи.
+        assertTrue(env.requests.isEmpty())
+        assertEquals(listOf(photo), env.trips.observeNotes(tripId).first().single().photos)
+        assertEquals(1, env.photos.files.size)
+
+        online = true
+        assertTrue(env.sync.syncNow())
+        assertEquals(listOf("/media/user-1/photo-1.jpg"), env.requests.last().notes.single().photos)
+    }
+
+    @Test
+    fun photoRejectedByServerIsDroppedAndNoteStillSyncs() = runTest {
+        val env = Env(upload = { HttpStatusCode.UnsupportedMediaType }, server = echoServer())
+        val tripId = env.trips.saveTrip(null, "Поездка", null, start, start)
+        env.trips.saveNote(null, tripId, "Текст остаётся", listOf(env.photos.save(jpeg)))
+
+        assertTrue(env.sync.syncNow())
+
+        val sent = env.requests.single().notes.single()
+        assertEquals("Текст остаётся", sent.text)
+        assertTrue(sent.photos.isEmpty())
+        assertTrue(env.photos.files.isEmpty())
+    }
+
+    @Test
+    fun localReferencesNeverReachServer() = runTest {
+        val env = Env(server = echoServer())
+        val tripId = env.trips.saveTrip(null, "Поездка", null, start, start)
+        val kept = env.photos.save(jpeg)
+        val removed = env.photos.save(jpeg)
+        env.trips.saveNote(null, tripId, "Первая", listOf(kept, removed))
+        env.trips.saveNote(null, tripId, "Вторая", listOf(env.photos.save(jpeg)))
+        val (second, first) = env.trips.observeNotes(tripId).first()
+
+        // Из первой заметки убрали снимок, вторую удалили целиком — до всякой синхронизации.
+        env.trips.saveNote(first.id, tripId, "Первая", listOf(kept))
+        env.trips.deleteNote(second.id)
+        assertEquals(setOf(kept), env.photos.files.keys)
+
+        env.sync.syncNow()
+
+        assertEquals(1, env.uploads)
+        val sent = env.requests.flatMap { it.notes }
+        assertTrue(sent.flatMap { it.photos }.none { it.startsWith(LOCAL_PHOTO_PREFIX) })
+        assertTrue(sent.single { it.id == second.id }.let { it.deletedAt != null && it.photos.isEmpty() })
+    }
+
+    @Test
+    fun deletingTripRemovesItsLocalPhotos() = runTest {
+        val env = Env(server = echoServer())
+        val tripId = env.trips.saveTrip(null, "Поездка", null, start, start)
+        env.trips.saveNote(null, tripId, "С фото", listOf(env.photos.save(jpeg)))
+
+        env.trips.deleteTrip(tripId)
+        env.sync.syncNow()
+
+        assertTrue(env.photos.files.isEmpty())
+        assertEquals(0, env.uploads)
     }
 }

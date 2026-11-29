@@ -14,6 +14,9 @@ import com.tripplanner.model.Trip
 import com.tripplanner.model.TripItem
 import com.tripplanner.model.TripNote
 import com.tripplanner.model.UserUpdate
+import java.awt.image.BufferedImage
+import java.io.ByteArrayOutputStream
+import javax.imageio.ImageIO
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -81,6 +84,13 @@ class ServerContractTest {
         assertEquals(listOf(trip.id), api.sync(SyncRequest(0, emptyList(), emptyList(), emptyList())).trips.map { it.id })
         assertTrue(api.sync(SyncRequest(synced.cursor, emptyList(), emptyList(), emptyList())).trips.isEmpty())
 
+        // Фотография: загрузка настоящего JPEG и заметка со ссылкой на него
+        val photoUrl = api.uploadImage(sampleJpeg())
+        assertTrue(photoUrl.startsWith("/media/") && photoUrl.endsWith(".jpg"), photoUrl)
+        val withPhoto = note.copy(photos = listOf(photoUrl), updatedAt = nowIso())
+        val resynced = api.sync(SyncRequest(synced.cursor, emptyList(), emptyList(), listOf(withPhoto)))
+        assertEquals(listOf(photoUrl), resynced.notes.single().photos)
+
         // Маршрут и рекомендации
         val start = GeoPoint(city.lat, city.lon)
         val route = api.route(RouteRequest("foot", listOf(start, GeoPoint(place.lat, place.lon))))
@@ -94,5 +104,10 @@ class ServerContractTest {
         val error = assertFailsWith<ApiException> { api.login(email, "wrong-password") }
         assertEquals(401, error.status)
         assertEquals("Invalid email or password", error.message)
+    }
+
+    private fun sampleJpeg(): ByteArray {
+        val image = BufferedImage(64, 48, BufferedImage.TYPE_INT_RGB)
+        return ByteArrayOutputStream().also { ImageIO.write(image, "jpg", it) }.toByteArray()
     }
 }
