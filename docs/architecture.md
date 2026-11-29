@@ -64,6 +64,7 @@ shared/src/commonMain/
 │   │   ├── SyncManager.kt      синхронизация поездок
 │   │   ├── TripRepository.kt   поездки, пункты, заметки
 │   │   ├── CatalogRepository.kt каталог, маршруты, подбор плана
+│   │   ├── OfflineMaps.kt      карты поездок для работы без сети
 │   │   └── AppGraph.kt         сборка всех объектов, вход и выход
 │   └── ui/                     экраны и их модели состояния
 └── sqldelight/…/Schema.sq      схема и запросы локальной базы
