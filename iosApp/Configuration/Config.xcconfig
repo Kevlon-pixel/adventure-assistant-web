@@ -1,0 +1,6 @@
+TEAM_ID=
+BUNDLE_ID=com.tripplanner.TripPlanner
+APP_NAME=TripPlanner
+
+// Системные библиотеки, которые нужны движку карт MapLibre при линковке приложения.
+OTHER_LDFLAGS = $(inherited) -l"c++" -lz -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework Foundation -framework ImageIO -framework Metal -framework QuartzCore
