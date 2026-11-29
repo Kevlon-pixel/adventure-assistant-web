@@ -1,0 +1,685 @@
+package com.tripplanner.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberTimePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tripplanner.data.AppGraph
+import com.tripplanner.data.userMessage
+import com.tripplanner.model.GeoPoint
+import com.tripplanner.model.PlannedItem
+import com.tripplanner.model.Route
+import com.tripplanner.model.TravelProfile
+import com.tripplanner.model.Trip
+import com.tripplanner.model.TripNote
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalDate
+
+/** Состояние построения маршрута дня. */
+sealed interface RouteState {
+    /** В дне меньше двух точек с координатами — строить нечего. */
+    data object None : RouteState
+
+    data object Loading : RouteState
+
+    data class Ready(val route: Route) : RouteState
+
+    data class Failed(val message: String) : RouteState
+}
+
+class TripViewModel(private val tripId: String) : ViewModel() {
+    private val graph = AppGraph.instance
+
+    /** Пока поездка читается из базы — Loading; если её нет (удалена) — Missing. */
+    sealed interface TripState {
+        data object Loading : TripState
+
+        data object Missing : TripState
+
+        data class Loaded(val trip: Trip) : TripState
+    }
+
+    val trip = graph.trips.observeTrip(tripId)
+        .map { if (it == null) TripState.Missing else TripState.Loaded(it) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), TripState.Loading)
+    // null — список ещё читается из базы; пустой список — данных действительно нет.
+    val items: StateFlow<List<PlannedItem>?> = graph.trips.observeItems(tripId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val notes: StateFlow<List<TripNote>?> = graph.trips.observeNotes(tripId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val selectedDay = MutableStateFlow(0)
+    val profile = MutableStateFlow(TravelProfile.Foot)
+
+    var routeState by mutableStateOf<RouteState>(RouteState.None)
+        private set
+
+    init {
+        // Маршрут пересчитывается, когда меняется выбранный день, состав или порядок его точек
+        // либо способ передвижения. Правки времени и заметок на маршрут не влияют.
+        viewModelScope.launch {
+            combine(items, selectedDay, profile) { all, day, mode ->
+                val points = all.orEmpty().filter { it.item.dayIndex == day }.mapNotNull { planned ->
+                    val lat = planned.lat
+                    val lon = planned.lon
+                    if (lat != null && lon != null) GeoPoint(lat, lon) else null
+                }
+                mode to points
+            }.distinctUntilChanged().collectLatest { (mode, points) ->
+                if (points.size < 2) {
+                    routeState = RouteState.None
+                    return@collectLatest
+                }
+                routeState = RouteState.Loading
+                routeState = try {
+                    RouteState.Ready(graph.catalog.route(mode, points))
+                } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    RouteState.Failed(e.userMessage())
+                }
+            }
+        }
+    }
+
+    /** Экран закрывается сам: удалённая поездка пропадает из базы, и состояние становится Missing. */
+    fun delete() = edit { graph.trips.deleteTrip(tripId) }
+
+    fun moveItem(id: String, delta: Int) = edit { graph.trips.moveItem(id, delta) }
+
+    fun moveItemToDay(id: String, day: Int) = edit { graph.trips.moveItemToDay(id, day) }
+
+    fun removeItem(id: String) = edit { graph.trips.removeItem(id) }
+
+    fun setItemTime(item: PlannedItem, time: String?) =
+        edit { graph.trips.setItemSchedule(item.item.id, time, item.item.durationMin) }
+
+    fun saveNote(id: String?, text: String) = edit { graph.trips.saveNote(id, tripId, text) }
+
+    fun deleteNote(id: String) = edit { graph.trips.deleteNote(id) }
+
+    private fun edit(block: suspend () -> Unit) {
+        viewModelScope.launch { block() }
+    }
+}
+
+private enum class TripTab(val title: String) {
+    Plan("План"),
+    Map("Карта"),
+    Notes("Заметки"),
+}
+
+@Composable
+fun TripScreen(
+    tripId: String,
+    onBack: () -> Unit,
+    onEdit: () -> Unit,
+    onAddPlace: (dayIndex: Int) -> Unit,
+    onOpenPlace: (String) -> Unit,
+    model: TripViewModel = viewModel { TripViewModel(tripId) },
+) {
+    val tripState by model.trip.collectAsStateWithLifecycle()
+    val items by model.items.collectAsStateWithLifecycle()
+    val notes by model.notes.collectAsStateWithLifecycle()
+    val selectedDay by model.selectedDay.collectAsStateWithLifecycle()
+    val profile by model.profile.collectAsStateWithLifecycle()
+    var tabIndex by rememberSaveable { mutableIntStateOf(0) }
+    var confirmingDelete by remember { mutableStateOf(false) }
+
+    val trip = (tripState as? TripViewModel.TripState.Loaded)?.trip
+    // Поездку удалили (здесь или на другом устройстве) — экран закрывается.
+    LaunchedEffect(tripState) {
+        if (tripState is TripViewModel.TripState.Missing) onBack()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(trip?.title.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = { BackButton(onBack) },
+                actions = {
+                    if (trip != null) {
+                        IconButton(onClick = onEdit) { Icon(Icons.Default.Edit, contentDescription = "Изменить") }
+                        IconButton(onClick = { confirmingDelete = true }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Удалить поездку")
+                        }
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        if (trip == null) {
+            SkeletonOrProblem(
+                problem = Problem("Не удалось прочитать поездку", "Вернитесь назад и откройте её снова"),
+                modifier = Modifier.padding(padding),
+            ) { PlannedItemsSkeleton() }
+            return@Scaffold
+        }
+        val days = remember(trip.startDate, trip.endDate) {
+            tripDays(parseDate(trip.startDate), parseDate(trip.endDate))
+        }
+        // После сокращения поездки выбранного дня может уже не существовать.
+        val day = selectedDay.coerceIn(0, days.lastIndex)
+        LaunchedEffect(day) { model.selectedDay.value = day }
+        val dayItems = remember(items, day) { items?.filter { it.item.dayIndex == day } }
+        val tab = TripTab.entries[tabIndex]
+
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            PrimaryTabRow(selectedTabIndex = tabIndex) {
+                TripTab.entries.forEachIndexed { index, item ->
+                    Tab(selected = index == tabIndex, onClick = { tabIndex = index }, text = { Text(item.title) })
+                }
+            }
+            // Заметки относятся ко всей поездке, поэтому календарь дней над ними не показывается.
+            if (tab != TripTab.Notes) {
+                DayStrip(days, day, onSelect = { model.selectedDay.value = it })
+            }
+            when (tab) {
+                TripTab.Plan -> PlanTab(
+                    items = dayItems,
+                    days = days,
+                    routeState = model.routeState,
+                    onAddPlace = { onAddPlace(day) },
+                    onOpenPlace = onOpenPlace,
+                    model = model,
+                )
+                TripTab.Map -> MapTab(
+                    items = dayItems.orEmpty(),
+                    routeState = model.routeState,
+                    profile = profile,
+                    onProfile = { model.profile.value = it },
+                    onOpenPlace = onOpenPlace,
+                )
+                TripTab.Notes -> NotesTab(notes, onSave = model::saveNote, onDelete = model::deleteNote)
+            }
+        }
+    }
+
+    if (confirmingDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmingDelete = false },
+            title = { Text("Удалить поездку?") },
+            text = { Text("План, заметки и расписание будут удалены на всех устройствах.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmingDelete = false
+                    model.delete()
+                }) { Text("Удалить") }
+            },
+            dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text("Отмена") } },
+        )
+    }
+}
+
+/** Календарь поездки: лента дней, выбранный день определяет содержимое плана и карты. */
+@Composable
+private fun DayStrip(days: List<LocalDate>, selected: Int, onSelect: (Int) -> Unit) {
+    PrimaryScrollableTabRow(selectedTabIndex = selected, edgePadding = 8.dp) {
+        days.forEachIndexed { index, date ->
+            Tab(
+                selected = index == selected,
+                onClick = { onSelect(index) },
+                text = {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("День ${index + 1}")
+                        Text(date.weekdayDayMonth(), style = MaterialTheme.typography.labelSmall)
+                    }
+                },
+            )
+        }
+    }
+}
+
+// --- План дня ---
+
+@Composable
+private fun PlannedItemsSkeleton() {
+    Column {
+        repeat(3) {
+            PlannedItemSkeleton()
+            HorizontalDivider()
+        }
+    }
+}
+
+/** [items] == null — пункты ещё читаются из базы. */
+@Composable
+private fun PlanTab(
+    items: List<PlannedItem>?,
+    days: List<LocalDate>,
+    routeState: RouteState,
+    onAddPlace: () -> Unit,
+    onOpenPlace: (String) -> Unit,
+    model: TripViewModel,
+) {
+    var timeFor by remember { mutableStateOf<PlannedItem?>(null) }
+    var dayFor by remember { mutableStateOf<PlannedItem?>(null) }
+
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        when (routeState) {
+            is RouteState.Ready -> item(key = "route-summary") {
+                val route = routeState.route
+                Text(
+                    "Дорога за день: ${formatDistance(route.distanceM)}, ${formatDurationSeconds(route.durationS)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+            }
+            // Маршрут считается — на месте строки с итогом переливается заготовка.
+            RouteState.Loading -> item(key = "route-summary") {
+                Skeleton(Modifier.padding(horizontal = 16.dp, vertical = 15.dp)) { BoneLine(0.55f) }
+            }
+            is RouteState.Failed, RouteState.None -> Unit
+        }
+        if (items.isNullOrEmpty()) {
+            // Пункты ещё читаются из базы либо на этот день ничего не запланировано.
+            item(key = "empty") {
+                SkeletonOrProblem(
+                    problem = if (items == null) {
+                        Problem("Не удалось прочитать план", "Вернитесь назад и откройте поездку снова")
+                    } else {
+                        Problem("На этот день ничего не запланировано", "Добавьте место кнопкой ниже")
+                    },
+                ) { PlannedItemsSkeleton() }
+            }
+        }
+        val shown = items.orEmpty()
+        // Отрезки маршрута идут между точками с координатами. Сопоставить их с пунктами по номеру
+        // можно, только если координаты есть у каждого пункта дня.
+        val legs = (routeState as? RouteState.Ready)?.route?.legs?.takeIf { shown.all { it.lat != null } }
+        itemsIndexed(shown, key = { _, planned -> planned.item.id }) { index, planned ->
+            val leg = legs?.getOrNull(index - 1)
+            PlannedItemRow(
+                number = index + 1,
+                planned = planned,
+                travelHint = leg?.let { "${formatDurationSeconds(it.durationS)} в пути" },
+                canMoveUp = index > 0,
+                canMoveDown = index < shown.lastIndex,
+                canChangeDay = days.size > 1,
+                onClick = { planned.place?.let { onOpenPlace(it.id) } },
+                onMove = { delta -> model.moveItem(planned.item.id, delta) },
+                onTime = { timeFor = planned },
+                onDay = { dayFor = planned },
+                onRemove = { model.removeItem(planned.item.id) },
+            )
+            HorizontalDivider()
+        }
+        item(key = "add") {
+            Button(onClick = onAddPlace, modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Text("Добавить место", Modifier.padding(start = 8.dp))
+            }
+        }
+    }
+
+    timeFor?.let { planned ->
+        TimeDialog(
+            initial = planned.item.startTime,
+            onDismiss = { timeFor = null },
+            onConfirm = { time ->
+                model.setItemTime(planned, time)
+                timeFor = null
+            },
+        )
+    }
+    dayFor?.let { planned ->
+        AlertDialog(
+            onDismissRequest = { dayFor = null },
+            title = { Text("Перенести на день") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    days.forEachIndexed { index, date ->
+                        if (index != planned.item.dayIndex) {
+                            ListItem(
+                                headlineContent = { Text("День ${index + 1}") },
+                                supportingContent = { Text(date.weekdayDayMonth()) },
+                                modifier = Modifier.clickable {
+                                    model.moveItemToDay(planned.item.id, index)
+                                    dayFor = null
+                                },
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { dayFor = null }) { Text("Отмена") } },
+        )
+    }
+}
+
+@Composable
+private fun PlannedItemRow(
+    number: Int,
+    planned: PlannedItem,
+    travelHint: String?,
+    canMoveUp: Boolean,
+    canMoveDown: Boolean,
+    canChangeDay: Boolean,
+    onClick: () -> Unit,
+    onMove: (Int) -> Unit,
+    onTime: () -> Unit,
+    onDay: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    var menuOpen by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp)) {
+            Box(contentAlignment = Alignment.Center) {
+                Text("$number", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            planned.title?.let {
+                Text(it, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            val schedule = listOfNotNull(
+                planned.item.startTime?.let(::formatTime),
+                planned.item.durationMin?.let(::formatDuration),
+            ).joinToString(" · ")
+            if (schedule.isNotEmpty()) {
+                Text(schedule, style = MaterialTheme.typography.bodyMedium)
+            }
+            travelHint?.let {
+                Text(
+                    it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Row {
+            IconButton(onClick = { onMove(-1) }, enabled = canMoveUp) {
+                Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Выше")
+            }
+            IconButton(onClick = { onMove(1) }, enabled = canMoveDown) {
+                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Ниже")
+            }
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Действия")
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Время начала") },
+                        onClick = {
+                            menuOpen = false
+                            onTime()
+                        },
+                    )
+                    if (canChangeDay) {
+                        DropdownMenuItem(
+                            text = { Text("Перенести на другой день") },
+                            onClick = {
+                                menuOpen = false
+                                onDay()
+                            },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("Убрать из поездки") },
+                        onClick = {
+                            menuOpen = false
+                            onRemove()
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TimeDialog(initial: String?, onDismiss: () -> Unit, onConfirm: (String?) -> Unit) {
+    val parts = initial?.split(":")?.mapNotNull { it.toIntOrNull() }
+    val state = rememberTimePickerState(
+        initialHour = parts?.getOrNull(0) ?: 10,
+        initialMinute = parts?.getOrNull(1) ?: 0,
+        is24Hour = true,
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Время начала") },
+        text = { TimePicker(state) },
+        confirmButton = {
+            TextButton(onClick = {
+                val hour = state.hour.toString().padStart(2, '0')
+                val minute = state.minute.toString().padStart(2, '0')
+                onConfirm("$hour:$minute:00")
+            }) { Text("Готово") }
+        },
+        dismissButton = {
+            Row {
+                if (initial != null) {
+                    TextButton(onClick = { onConfirm(null) }) { Text("Сбросить") }
+                }
+                TextButton(onClick = onDismiss) { Text("Отмена") }
+            }
+        },
+    )
+}
+
+// --- Карта дня ---
+
+@Composable
+private fun MapTab(
+    items: List<PlannedItem>,
+    routeState: RouteState,
+    profile: TravelProfile,
+    onProfile: (TravelProfile) -> Unit,
+    onOpenPlace: (String) -> Unit,
+) {
+    val markers = remember(items) {
+        items.mapIndexedNotNull { index, planned ->
+            val lat = planned.lat
+            val lon = planned.lon
+            if (lat != null && lon != null) {
+                // Идентификатор маркера — id места: по нажатию открывается его карточка.
+                MapMarker(planned.place?.id ?: planned.item.id, lat, lon, label = "${index + 1}")
+            } else {
+                null
+            }
+        }
+    }
+    val placeIds = remember(items) { items.mapNotNull { it.place?.id }.toSet() }
+
+    Column(Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            for (option in TravelProfile.entries) {
+                FilterChip(
+                    selected = option == profile,
+                    onClick = { onProfile(option) },
+                    label = { Text(option.title) },
+                )
+            }
+            when (routeState) {
+                is RouteState.Ready -> Text(
+                    buildString {
+                        append(formatDistance(routeState.route.distanceM))
+                        append(" · ")
+                        append(formatDurationSeconds(routeState.route.durationS))
+                        // Сервер остался без маршрутизатора и соединил точки отрезками.
+                        if (routeState.route.approximate) append(" · по прямой")
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                is RouteState.Failed -> Text(
+                    routeState.message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                RouteState.Loading -> Skeleton { Bone(Modifier.width(120.dp).height(14.dp)) }
+                RouteState.None -> Unit
+            }
+        }
+        PlannerMap(
+            markers = markers,
+            route = (routeState as? RouteState.Ready)?.route?.geometry?.coordinates,
+            modifier = Modifier.fillMaxSize(),
+            onMarkerClick = { id -> if (id in placeIds) onOpenPlace(id) },
+        )
+    }
+}
+
+// --- Заметки ---
+
+@Composable
+private fun NotesTab(notes: List<TripNote>?, onSave: (id: String?, text: String) -> Unit, onDelete: (String) -> Unit) {
+    var draft by rememberSaveable { mutableStateOf("") }
+    var editing by remember { mutableStateOf<TripNote?>(null) }
+
+    Column(Modifier.fillMaxSize().imePadding()) {
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (notes.isNullOrEmpty()) {
+                // Заметки ещё читаются из базы либо их пока нет.
+                item(key = "empty") {
+                    SkeletonOrProblem(
+                        problem = if (notes == null) {
+                            Problem("Не удалось прочитать заметки", "Вернитесь назад и откройте поездку снова")
+                        } else {
+                            Problem("Заметок пока нет", "Запишите первую в поле внизу")
+                        },
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            repeat(2) { NoteSkeleton() }
+                        }
+                    }
+                }
+            }
+            items(notes.orEmpty(), key = { it.id }) { note ->
+                Card(Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.Top) {
+                        Text(note.text, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
+                        IconButton(onClick = { editing = note }) {
+                            Icon(Icons.Default.Edit, contentDescription = "Изменить заметку")
+                        }
+                        IconButton(onClick = { onDelete(note.id) }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Удалить заметку")
+                        }
+                    }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it },
+                placeholder = { Text("Новая заметка") },
+                maxLines = 4,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(
+                onClick = {
+                    onSave(null, draft)
+                    draft = ""
+                },
+                enabled = draft.isNotBlank(),
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "Добавить заметку")
+            }
+        }
+    }
+
+    editing?.let { note ->
+        var text by remember(note.id) { mutableStateOf(note.text) }
+        AlertDialog(
+            onDismissRequest = { editing = null },
+            title = { Text("Заметка") },
+            text = { OutlinedTextField(value = text, onValueChange = { text = it }, minLines = 3) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onSave(note.id, text)
+                        editing = null
+                    },
+                    enabled = text.isNotBlank(),
+                ) { Text("Сохранить") }
+            },
+            dismissButton = { TextButton(onClick = { editing = null }) { Text("Отмена") } },
+        )
+    }
+}
