@@ -5,6 +5,9 @@ import com.tripplanner.model.UserUpdate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -25,6 +28,18 @@ class AppGraph {
     val catalog = CatalogRepository(store, api)
     val push = PushRepository(api, session)
     val auth = AuthRepository(session, api, store, sync, photos, push)
+    val offlineMaps = OfflineMaps()
+
+    init {
+        offlineMaps.configure()
+        // Сохранённая карта живёт, пока на устройстве есть её поездка. Поездку могут удалить
+        // здесь, на другом устройстве или выходом из аккаунта — во всех случаях она пропадает
+        // из базы, и следом стирается её карта.
+        scope.launch {
+            trips.observeTrips().map { list -> list.map { it.trip.id }.toSet() }.distinctUntilChanged()
+                .collect { ids -> runCatching { offlineMaps.retainOnly(ids) } }
+        }
+    }
 
     companion object {
         val instance: AppGraph by lazy { AppGraph() }

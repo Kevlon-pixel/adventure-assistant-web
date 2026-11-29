@@ -78,6 +78,12 @@ fun formatDistance(meters: Double): String =
         if (tenths % 10 == 0 || tenths >= 1000) "${tenths / 10} км" else "${tenths / 10},${tenths % 10} км"
     }
 
+/** Размер файла в мегабайтах: «0,5 МБ», «12,4 МБ», «120 МБ». */
+fun formatBytes(bytes: Long): String {
+    val tenths = (bytes / (1024.0 * 1024.0) * 10).roundToInt().coerceAtLeast(1)
+    return if (tenths % 10 == 0 || tenths >= 1000) "${tenths / 10} МБ" else "${tenths / 10},${tenths % 10} МБ"
+}
+
 /** «3 места», «1 место», «5 мест». */
 fun placesCount(count: Int): String {
     val word = when {

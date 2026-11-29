@@ -22,16 +22,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ElevatedAssistChip
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -69,8 +74,12 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tripplanner.data.AppGraph
 import com.tripplanner.data.MAX_NOTE_PHOTOS
+import com.tripplanner.data.MapArea
+import com.tripplanner.data.OfflineMapState
+import com.tripplanner.data.boundsOf
 import com.tripplanner.data.compressPhoto
 import com.tripplanner.data.userMessage
+import com.tripplanner.data.withMargin
 import com.tripplanner.model.GeoPoint
 import com.tripplanner.model.PlannedItem
 import com.tripplanner.model.Route
@@ -134,11 +143,7 @@ class TripViewModel(private val tripId: String) : ViewModel() {
         // либо способ передвижения. Правки времени и заметок на маршрут не влияют.
         viewModelScope.launch {
             combine(items, selectedDay, profile) { all, day, mode ->
-                val points = all.orEmpty().filter { it.item.dayIndex == day }.mapNotNull { planned ->
-                    val lat = planned.lat
-                    val lon = planned.lon
-                    if (lat != null && lon != null) GeoPoint(lat, lon) else null
-                }
+                val points = all.orEmpty().filter { it.item.dayIndex == day }.mapNotNull { it.point() }
                 mode to points
             }.distinctUntilChanged().collectLatest { (mode, points) ->
                 if (points.size < 2) {
@@ -152,6 +157,53 @@ class TripViewModel(private val tripId: String) : ViewModel() {
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     RouteState.Failed(e.userMessage())
                 }
+            }
+        }
+    }
+
+    // --- Карта без сети ---
+
+    /** Участок, в который попадают все точки всех дней поездки; null — точек с координатами нет. */
+    val mapBounds: StateFlow<MapArea?> = items
+        .map { all -> boundsOf(all.orEmpty().mapNotNull { it.point() }) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val offlineMap: StateFlow<OfflineMapState> = graph.offlineMaps.observe(tripId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), OfflineMapState.Unknown)
+
+    /**
+     * Сохраняет карту всей поездки, с полями вокруг крайних точек, и маршруты всех её дней
+     * для обоих способов передвижения: без сети маршрут уже не построить.
+     */
+    fun downloadMap() {
+        val area = mapBounds.value?.withMargin() ?: return
+        offlineMapAction { graph.offlineMaps.download(tripId, area) }
+        val days = items.value.orEmpty().groupBy { it.item.dayIndex }.values
+            .map { day -> day.mapNotNull { it.point() } }
+            .filter { it.size >= 2 }
+        graph.scope.launch {
+            for (points in days) {
+                for (mode in TravelProfile.entries) {
+                    // Построенный маршрут репозиторий запоминает сам. Не получилось — не беда:
+                    // он построится при следующем показе дня с сетью.
+                    runCatching { graph.catalog.route(mode, points) }
+                }
+            }
+        }
+    }
+
+    fun resumeMapDownload() = offlineMapAction { graph.offlineMaps.resume(tripId) }
+
+    fun removeMap() = offlineMapAction { graph.offlineMaps.remove(tripId) }
+
+    // Загрузка не привязана к экрану: начатая, она продолжается и после ухода с него.
+    private fun offlineMapAction(block: suspend () -> Unit) {
+        graph.scope.launch {
+            try {
+                block()
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                message = "Не удалось обратиться к хранилищу карт"
             }
         }
     }
@@ -228,6 +280,12 @@ class TripViewModel(private val tripId: String) : ViewModel() {
     }
 }
 
+private fun PlannedItem.point(): GeoPoint? {
+    val lat = lat
+    val lon = lon
+    return if (lat != null && lon != null) GeoPoint(lat, lon) else null
+}
+
 private enum class TripTab(val title: String) {
     Plan("План"),
     Map("Карта"),
@@ -248,6 +306,8 @@ fun TripScreen(
     val notes by model.notes.collectAsStateWithLifecycle()
     val selectedDay by model.selectedDay.collectAsStateWithLifecycle()
     val profile by model.profile.collectAsStateWithLifecycle()
+    val mapBounds by model.mapBounds.collectAsStateWithLifecycle()
+    val offlineMap by model.offlineMap.collectAsStateWithLifecycle()
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
     var confirmingDelete by remember { mutableStateOf(false) }
 
@@ -318,6 +378,9 @@ fun TripScreen(
                     profile = profile,
                     onProfile = { model.profile.value = it },
                     onOpenPlace = onOpenPlace,
+                    offlineMap = offlineMap,
+                    tripBounds = mapBounds,
+                    model = model,
                 )
                 TripTab.Notes -> NotesTab(notes, model)
             }
@@ -602,6 +665,9 @@ private fun MapTab(
     profile: TravelProfile,
     onProfile: (TravelProfile) -> Unit,
     onOpenPlace: (String) -> Unit,
+    offlineMap: OfflineMapState,
+    tripBounds: MapArea?,
+    model: TripViewModel,
 ) {
     val markers = remember(items) {
         items.mapIndexedNotNull { index, planned ->
@@ -650,11 +716,97 @@ private fun MapTab(
                 RouteState.None -> Unit
             }
         }
-        PlannerMap(
-            markers = markers,
-            route = (routeState as? RouteState.Ready)?.route?.geometry?.coordinates,
-            modifier = Modifier.fillMaxSize(),
-            onMarkerClick = { id -> if (id in placeIds) onOpenPlace(id) },
+        Box(Modifier.fillMaxSize()) {
+            PlannerMap(
+                markers = markers,
+                route = (routeState as? RouteState.Ready)?.route?.geometry?.coordinates,
+                modifier = Modifier.fillMaxSize(),
+                onMarkerClick = { id -> if (id in placeIds) onOpenPlace(id) },
+            )
+            // Пока в поездке нет ни одной точки с координатами, сохранять нечего.
+            if (tripBounds != null) {
+                OfflineMapControl(
+                    state = offlineMap,
+                    tripBounds = tripBounds,
+                    model = model,
+                    modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Поверх карты: сохранить карту поездки для работы без сети, ход загрузки, удаление. */
+@Composable
+private fun OfflineMapControl(
+    state: OfflineMapState,
+    tripBounds: MapArea,
+    model: TripViewModel,
+    modifier: Modifier = Modifier,
+) {
+    var confirmingRemoval by remember { mutableStateOf(false) }
+
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        when (state) {
+            OfflineMapState.Unknown -> Unit
+            OfflineMapState.NotSaved -> ElevatedAssistChip(
+                onClick = model::downloadMap,
+                label = { Text("Скачать карту") },
+                leadingIcon = { Icon(DownloadIcon, contentDescription = null, Modifier.size(18.dp)) },
+            )
+            is OfflineMapState.Downloading -> ElevatedAssistChip(
+                onClick = { confirmingRemoval = true },
+                label = { Text("Загрузка карты · ${(state.fraction * 100).toInt()} %") },
+                leadingIcon = {
+                    CircularProgressIndicator(
+                        progress = { state.fraction },
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                    )
+                },
+                trailingIcon = { Icon(Icons.Default.Close, contentDescription = "Отменить", Modifier.size(18.dp)) },
+            )
+            is OfflineMapState.Paused -> ElevatedAssistChip(
+                onClick = model::resumeMapDownload,
+                label = { Text("Продолжить загрузку · ${(state.fraction * 100).toInt()} %") },
+                leadingIcon = { Icon(DownloadIcon, contentDescription = null, Modifier.size(18.dp)) },
+            )
+            is OfflineMapState.Saved -> {
+                ElevatedAssistChip(
+                    onClick = { confirmingRemoval = true },
+                    label = { Text("Карта сохранена · ${formatBytes(state.bytes)}") },
+                    leadingIcon = { Icon(Icons.Default.Check, contentDescription = null, Modifier.size(18.dp)) },
+                )
+                // В поездку добавили место за границей сохранённого участка.
+                if (!state.area.contains(tripBounds)) {
+                    ElevatedAssistChip(
+                        onClick = model::downloadMap,
+                        label = { Text("Обновить") },
+                        leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null, Modifier.size(18.dp)) },
+                    )
+                }
+            }
+            OfflineMapState.Failed -> ElevatedAssistChip(
+                onClick = model::resumeMapDownload,
+                label = { Text("Карта не скачалась · повторить") },
+                leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null, Modifier.size(18.dp)) },
+            )
+        }
+    }
+
+    if (confirmingRemoval) {
+        val downloading = state is OfflineMapState.Downloading
+        AlertDialog(
+            onDismissRequest = { confirmingRemoval = false },
+            title = { Text(if (downloading) "Отменить загрузку карты?" else "Удалить сохранённую карту?") },
+            text = { Text("Без сети карта этой поездки будет видна только на уже просмотренных участках.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmingRemoval = false
+                    model.removeMap()
+                }) { Text(if (downloading) "Отменить загрузку" else "Удалить") }
+            },
+            dismissButton = { TextButton(onClick = { confirmingRemoval = false }) { Text("Назад") } },
         )
     }
 }

@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
+import com.tripplanner.data.MAP_STYLE
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonArray
@@ -40,9 +41,6 @@ import org.maplibre.spatialk.geojson.Position
 
 /** Точка на карте. [label] рисуется внутри маркера — например, порядковый номер в маршруте. */
 data class MapMarker(val id: String, val lat: Double, val lon: Double, val label: String = "")
-
-// Векторная карта на данных OpenStreetMap; ключ доступа не нужен.
-private const val MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty"
 
 // Шрифт должен быть среди тех, что раздаёт сервер стиля карты.
 private val LABEL_FONT = listOf("Noto Sans Bold")
