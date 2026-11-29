@@ -137,6 +137,11 @@ kotlin.sourceSets.commonMain {
     kotlin.srcDir(generateEnvironments)
 }
 
+// Тексты интерфейса лежат в composeResources/values/strings.xml; из них создаётся класс Res.
+compose.resources {
+    packageOfResClass = "com.tripplanner.res"
+}
+
 sqldelight {
     databases {
         create("AppDatabase") {

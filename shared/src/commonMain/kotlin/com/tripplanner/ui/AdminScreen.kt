@@ -37,18 +37,52 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.tripplanner.data.AppGraph
+import com.tripplanner.AppGraph
+import com.tripplanner.data.AdminRepository
+import com.tripplanner.data.AuthRepository
 import com.tripplanner.data.ServerEnvironment
+import com.tripplanner.data.SessionStore
 import com.tripplanner.data.buildEnvironments
-import com.tripplanner.data.userMessage
 import com.tripplanner.model.User
 import com.tripplanner.model.UserRole
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.tripplanner.res.Res
+import com.tripplanner.res.action_cancel
+import com.tripplanner.res.action_clear
+import com.tripplanner.res.action_close
+import com.tripplanner.res.admin_current_server
+import com.tripplanner.res.admin_environment
+import com.tripplanner.res.admin_switch_confirm
+import com.tripplanner.res.admin_switch_text
+import com.tripplanner.res.admin_switch_title
+import com.tripplanner.res.admin_users
+import com.tripplanner.res.admin_users_hint
+import com.tripplanner.res.moderator_panel_categories
+import com.tripplanner.res.moderator_panel_categories_hint
+import com.tripplanner.res.moderator_panel_places
+import com.tripplanner.res.moderator_panel_places_hint
+import com.tripplanner.res.profile_admin_panel
+import com.tripplanner.res.profile_moderator_panel
+import com.tripplanner.res.role_admin_hint
+import com.tripplanner.res.role_moderator_hint
+import com.tripplanner.res.role_user_hint
+import com.tripplanner.res.users_failed
+import com.tripplanner.res.users_nothing
+import com.tripplanner.res.users_nothing_hint
+import com.tripplanner.res.users_search_hint
+import com.tripplanner.res.users_slow
+import com.tripplanner.ui.base.Page
+import com.tripplanner.ui.base.PagedList
+import com.tripplanner.ui.base.PagedLoader
+import com.tripplanner.ui.base.StateViewModel
+import com.tripplanner.ui.base.UiText
+import com.tripplanner.ui.base.launchCatching
+import com.tripplanner.ui.base.toUiText
+import kotlinx.coroutines.CoroutineScope
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 
 // --- Панель модератора ---
 
@@ -56,20 +90,25 @@ import kotlinx.coroutines.launch
 @Composable
 fun ModeratorPanelScreen(onBack: () -> Unit, onPlaces: () -> Unit, onCategories: () -> Unit) {
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Панель модератора") }, navigationIcon = { BackButton(onBack) }) },
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(Res.string.profile_moderator_panel)) },
+                navigationIcon = { BackButton(onBack) },
+            )
+        },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            PanelItem("Места каталога", "Правка, добавление, скрытие и удаление мест", onPlaces)
-            PanelItem("Категории", "Названия и типовое время на посещение", onCategories)
+            PanelItem(Res.string.moderator_panel_places, Res.string.moderator_panel_places_hint, onPlaces)
+            PanelItem(Res.string.moderator_panel_categories, Res.string.moderator_panel_categories_hint, onCategories)
         }
     }
 }
 
 @Composable
-private fun PanelItem(title: String, description: String, onClick: () -> Unit) {
+private fun PanelItem(title: StringResource, description: StringResource, onClick: () -> Unit) {
     ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = { Text(description) },
+        headlineContent = { Text(stringResource(title)) },
+        supportingContent = { Text(stringResource(description)) },
         modifier = Modifier.clickable(onClick = onClick),
     )
     HorizontalDivider()
@@ -77,54 +116,68 @@ private fun PanelItem(title: String, description: String, onClick: () -> Unit) {
 
 // --- Панель администратора ---
 
-class AdminViewModel : ViewModel() {
-    private val graph = AppGraph.instance
+/**
+ * @property environments серверы, зашитые в сборку; пусто — при сборке список не задали
+ * @property switching true, пока приложение выходит из аккаунта перед переходом на другой сервер
+ */
+data class AdminState(
+    val serverUrl: String,
+    val environments: List<ServerEnvironment>,
+    val switching: Boolean = false,
+)
 
-    /** Серверы, зашитые в сборку. Пусто — при сборке список не задали. */
-    val environments: List<ServerEnvironment> = buildEnvironments
-    val serverUrl: String get() = graph.session.serverUrl
-
-    /** true, пока приложение выходит из аккаунта перед переходом на другой сервер. */
-    var switching by mutableStateOf(false)
-        private set
+class AdminViewModel(
+    private val auth: AuthRepository,
+    session: SessionStore,
+    // Переход на другой сервер должен завершиться, даже когда экран уже закрылся.
+    private val appScope: CoroutineScope,
+    environments: List<ServerEnvironment> = buildEnvironments,
+) : StateViewModel<AdminState>(AdminState(session.serverUrl, environments)) {
 
     /**
      * Переводит приложение на другой сервер. После этого экран входа открывается сам:
      * сессия очищена, а вход нужен уже на новом сервере.
      */
     fun switchTo(environment: ServerEnvironment) {
-        if (switching) return
-        switching = true
-        // Не в области экрана: он закроется, как только сессия очистится.
-        graph.scope.launch { graph.auth.switchServer(environment.url) }
+        if (current.switching) return
+        update { it.copy(switching = true) }
+        appScope.launchCatching(onError = { update { it.copy(switching = false) } }) {
+            auth.switchServer(environment.url)
+        }
     }
 }
 
 @Composable
-fun AdminPanelScreen(onBack: () -> Unit, onUsers: () -> Unit, model: AdminViewModel = viewModel { AdminViewModel() }) {
+fun AdminPanelScreen(
+    onBack: () -> Unit,
+    onUsers: () -> Unit,
+    model: AdminViewModel = viewModel { with(AppGraph.instance) { AdminViewModel(auth, session, scope) } },
+) {
+    val state by model.state.collectAsStateWithLifecycle()
     var confirming by remember { mutableStateOf<ServerEnvironment?>(null) }
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Панель администратора") }, navigationIcon = { BackButton(onBack) }) },
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(Res.string.profile_admin_panel)) },
+                navigationIcon = { BackButton(onBack) },
+            )
+        },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())) {
-            PanelItem("Пользователи и роли", "Кто может править каталог и управлять сервером", onUsers)
+            PanelItem(Res.string.admin_users, Res.string.admin_users_hint, onUsers)
 
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Окружение", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    "Сервер, с которым работает приложение: ${model.serverUrl}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Text(stringResource(Res.string.admin_environment), style = MaterialTheme.typography.titleMedium)
+                Hint(stringResource(Res.string.admin_current_server, state.serverUrl))
             }
-            for (environment in model.environments) {
-                val current = environment.url == model.serverUrl
+            for (environment in state.environments) {
+                val active = environment.url == state.serverUrl
                 ListItem(
                     headlineContent = { Text(environment.name) },
                     supportingContent = { Text(environment.url) },
-                    leadingContent = { RadioButton(selected = current, onClick = null) },
-                    modifier = Modifier.clickable(enabled = !current && !model.switching) { confirming = environment },
+                    leadingContent = { RadioButton(selected = active, onClick = null) },
+                    modifier = Modifier.clickable(enabled = !active && !state.switching) { confirming = environment },
                 )
             }
         }
@@ -133,134 +186,105 @@ fun AdminPanelScreen(onBack: () -> Unit, onUsers: () -> Unit, model: AdminViewMo
     confirming?.let { environment ->
         AlertDialog(
             onDismissRequest = { confirming = null },
-            title = { Text("Перейти на «${environment.name}»?") },
-            text = {
-                Text(
-                    "Вы выйдете из аккаунта: у каждого сервера свои пользователи и поездки. " +
-                        "Несинхронизированные правки перед выходом будут отправлены.",
-                )
-            },
+            title = { Text(stringResource(Res.string.admin_switch_title, environment.name)) },
+            text = { Text(stringResource(Res.string.admin_switch_text)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirming = null
                     model.switchTo(environment)
-                }) { Text("Перейти") }
+                }) { Text(stringResource(Res.string.admin_switch_confirm)) }
             },
-            dismissButton = { TextButton(onClick = { confirming = null }) { Text("Отмена") } },
+            dismissButton = {
+                TextButton(onClick = { confirming = null }) { Text(stringResource(Res.string.action_cancel)) }
+            },
         )
     }
 }
 
 // --- Пользователи и роли ---
 
-class UsersViewModel : ViewModel() {
-    private val graph = AppGraph.instance
-    private var searchJob: Job? = null
+data class UsersState(
+    val query: String = "",
+    val users: PagedList<User> = PagedList(),
+    val ownId: String? = null,
+    val message: UiText? = null,
+)
 
-    val ownId: String? = graph.session.user.value?.id
+class UsersViewModel(private val admin: AdminRepository, session: SessionStore) :
+    StateViewModel<UsersState>(UsersState(ownId = session.user.value?.id)) {
 
-    var query by mutableStateOf("")
-        private set
-    var users by mutableStateOf<List<User>>(emptyList())
-        private set
-    var loading by mutableStateOf(true)
-        private set
-
-    /** false — показаны все найденные пользователи, подгружать нечего. */
-    private var hasMore = true
-    var loadError by mutableStateOf<String?>(null)
-        private set
-
-    /** Номер поискового запроса: с каждым новым скелетон и его таймер начинаются заново. */
-    var attempt by mutableStateOf(0)
-        private set
-    var message by mutableStateOf<String?>(null)
+    private val loader = PagedLoader(
+        scope = viewModelScope,
+        pageSize = PAGE_SIZE,
+        fetch = { offset, limit ->
+            val page = admin.users(current.query, limit, offset)
+            // Сервер не сообщает общее число: полная страница значит, что дальше может быть ещё.
+            Page(page, hasMore = page.size == limit)
+        },
+        read = { current.users },
+        publish = { list -> update { it.copy(users = list) } },
+        onPageError = ::showError,
+    )
 
     init {
-        load(offset = 0, debounce = false)
+        loader.reload()
     }
 
     fun onQueryChange(value: String) {
-        query = value
-        load(offset = 0, debounce = true)
+        update { it.copy(query = value) }
+        loader.reload(debounce = true)
     }
 
-    fun retry() = load(offset = 0, debounce = false)
+    fun retry() = loader.reload()
 
-    fun loadMore() {
-        if (!loading && hasMore) load(offset = users.size, debounce = false)
-    }
+    fun loadMore() = loader.loadMore()
 
     fun setRole(user: User, role: UserRole) {
         if (user.knownRole == role) return
-        viewModelScope.launch {
-            try {
-                val updated = graph.admin.setRole(user.id, role)
-                users = users.map { if (it.id == updated.id) updated else it }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                message = roleErrorText(e)
+        launch(::showError) {
+            val updated = admin.setRole(user.id, role)
+            update { state ->
+                state.copy(users = state.users.copy(items = state.users.items.map { if (it.id == updated.id) updated else it }))
             }
         }
     }
 
-    private fun load(offset: Int, debounce: Boolean) {
-        // Новый запрос отменяет предыдущий: важен только ответ на последний ввод.
-        searchJob?.cancel()
-        searchJob = viewModelScope.launch {
-            if (debounce) delay(SEARCH_DEBOUNCE_MS)
-            loading = true
-            if (offset == 0) {
-                users = emptyList()
-                hasMore = true
-                loadError = null
-                attempt++
-            }
-            try {
-                val page = graph.admin.users(query, limit = PAGE_SIZE, offset = offset)
-                users = if (offset == 0) page else users + page
-                hasMore = page.size == PAGE_SIZE
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                if (offset == 0) loadError = e.userMessage() else message = e.userMessage()
-            } finally {
-                loading = false
-            }
-        }
-    }
+    fun messageShown() = update { it.copy(message = null) }
+
+    private fun showError(error: Throwable) = update { it.copy(message = error.toUiText()) }
 
     private companion object {
         const val PAGE_SIZE = 50
-        const val SEARCH_DEBOUNCE_MS = 400L
     }
 }
 
-/** Отказы сервера, причину которых стоит объяснить по-русски. */
-private fun roleErrorText(error: Throwable): String = when (error.message) {
-    "Administrators cannot demote themselves" -> "Снять роль администратора с самого себя нельзя"
-    else -> error.userMessage()
-}
-
 @Composable
-fun UsersScreen(onBack: () -> Unit, model: UsersViewModel = viewModel { UsersViewModel() }) {
+fun UsersScreen(
+    onBack: () -> Unit,
+    model: UsersViewModel = viewModel { with(AppGraph.instance) { UsersViewModel(admin, session) } },
+) {
+    val state by model.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    MessageEffect(model.message, snackbar) { model.message = null }
+    MessageEffect(state.message, snackbar, model::messageShown)
     var editing by remember { mutableStateOf<User?>(null) }
+    val users = state.users
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text("Пользователи и роли") }, navigationIcon = { BackButton(onBack) }) },
+        topBar = {
+            TopAppBar(title = { Text(stringResource(Res.string.admin_users)) }, navigationIcon = { BackButton(onBack) })
+        },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             OutlinedTextField(
-                value = model.query,
+                value = state.query,
                 onValueChange = model::onQueryChange,
-                placeholder = { Text("Почта или имя") },
+                placeholder = { Text(stringResource(Res.string.users_search_hint)) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = if (model.query.isNotEmpty()) {
+                trailingIcon = if (state.query.isNotEmpty()) {
                     {
                         IconButton(onClick = { model.onQueryChange("") }) {
-                            Icon(Icons.Default.Clear, contentDescription = "Очистить")
+                            Icon(Icons.Default.Clear, contentDescription = stringResource(Res.string.action_clear))
                         }
                     }
                 } else {
@@ -270,22 +294,33 @@ fun UsersScreen(onBack: () -> Unit, model: UsersViewModel = viewModel { UsersVie
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             )
             LazyColumn(Modifier.fillMaxSize()) {
-                itemsIndexed(model.users, key = { _, user -> user.id }) { index, user ->
+                itemsIndexed(users.items, key = { _, user -> user.id }) { index, user ->
                     // Подгрузка следующей страницы, когда список докручен почти до конца.
-                    if (index >= model.users.size - 5) {
-                        LaunchedEffect(model.users.size) { model.loadMore() }
+                    if (index >= users.items.size - 5) {
+                        LaunchedEffect(users.items.size) { model.loadMore() }
                     }
                     ListItem(
                         headlineContent = { Text(user.displayName) },
                         supportingContent = { Text(user.email) },
-                        trailingContent = { Text(user.knownRole?.title ?: user.role) },
+                        // Роль, о которой эта сборка не знает, показывается как её называет сервер.
+                        trailingContent = { Text(user.knownRole?.let { stringResource(it.title) } ?: user.role) },
                         modifier = Modifier.clickable { editing = user },
                     )
                     HorizontalDivider()
                 }
-                if (model.users.isEmpty()) {
+                if (users.items.isEmpty()) {
                     item(key = "empty") {
-                        SkeletonOrProblem(problem = usersProblem(model), resetKey = model.attempt) {
+                        SkeletonOrProblem(
+                            problem = if (users.loading || users.error != null) {
+                                loadProblem(users.error, Res.string.users_slow, Res.string.users_failed, model::retry)
+                            } else {
+                                Problem(
+                                    stringResource(Res.string.users_nothing),
+                                    stringResource(Res.string.users_nothing_hint),
+                                )
+                            },
+                            resetKey = users.attempt,
+                        ) {
                             Column {
                                 repeat(6) {
                                     PlaceRowSkeleton()
@@ -302,22 +337,13 @@ fun UsersScreen(onBack: () -> Unit, model: UsersViewModel = viewModel { UsersVie
     editing?.let { user ->
         RoleDialog(
             user = user,
-            isSelf = user.id == model.ownId,
+            isSelf = user.id == state.ownId,
             onDismiss = { editing = null },
             onPick = { role ->
                 editing = null
                 model.setRole(user, role)
             },
         )
-    }
-}
-
-private fun usersProblem(model: UsersViewModel): Problem {
-    val error = model.loadError
-    return when {
-        model.loading -> slowLoadingProblem("Список пользователей загружается слишком долго", model::retry)
-        error != null -> Problem("Не удалось загрузить пользователей", error, "Повторить" to model::retry)
-        else -> Problem("Никого не найдено", "Измените запрос")
     }
 }
 
@@ -333,8 +359,8 @@ private fun RoleDialog(user: User, isSelf: Boolean, onDismiss: () -> Unit, onPic
                     // Себя администратор разжаловать не может — сервер откажет, поэтому и не предлагаем.
                     val allowed = !isSelf || role == UserRole.Admin
                     ListItem(
-                        headlineContent = { Text(role.title) },
-                        supportingContent = { Text(roleDescription(role)) },
+                        headlineContent = { Text(stringResource(role.title)) },
+                        supportingContent = { Text(stringResource(role.hint)) },
                         leadingContent = {
                             RadioButton(selected = user.knownRole == role, onClick = null, enabled = allowed)
                         },
@@ -346,12 +372,13 @@ private fun RoleDialog(user: User, isSelf: Boolean, onDismiss: () -> Unit, onPic
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.action_close)) } },
     )
 }
 
-private fun roleDescription(role: UserRole): String = when (role) {
-    UserRole.User -> "Свои поездки"
-    UserRole.Moderator -> "Ещё и правка каталога"
-    UserRole.Admin -> "Ещё и роли, и выбор окружения"
-}
+private val UserRole.hint: StringResource
+    get() = when (this) {
+        UserRole.User -> Res.string.role_user_hint
+        UserRole.Moderator -> Res.string.role_moderator_hint
+        UserRole.Admin -> Res.string.role_admin_hint
+    }

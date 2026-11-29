@@ -36,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,11 +44,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.tripplanner.data.AppGraph
-import com.tripplanner.data.userMessage
+import com.tripplanner.AppGraph
+import com.tripplanner.data.CatalogRepository
+import com.tripplanner.data.SessionStore
+import com.tripplanner.data.TripRepository
 import com.tripplanner.model.Category
 import com.tripplanner.model.City
 import com.tripplanner.model.GeoPoint
@@ -55,107 +57,126 @@ import com.tripplanner.model.Pace
 import com.tripplanner.model.Plan
 import com.tripplanner.model.PlanDay
 import com.tripplanner.model.TravelProfile
-import kotlinx.coroutines.launch
+import com.tripplanner.res.Res
+import com.tripplanner.res.action_cancel
+import com.tripplanner.res.action_done
+import com.tripplanner.res.plan_change
+import com.tripplanner.res.plan_city_option
+import com.tripplanner.res.plan_day_summary
+import com.tripplanner.res.plan_day_title
+import com.tripplanner.res.plan_days
+import com.tripplanner.res.plan_fewer_days
+import com.tripplanner.res.plan_from
+import com.tripplanner.res.plan_from_date
+import com.tripplanner.res.plan_generate
+import com.tripplanner.res.plan_interests
+import com.tripplanner.res.plan_more_days
+import com.tripplanner.res.plan_nothing
+import com.tripplanner.res.plan_nothing_hint
+import com.tripplanner.res.plan_options_empty
+import com.tripplanner.res.plan_options_failed
+import com.tripplanner.res.plan_options_slow
+import com.tripplanner.res.plan_pace
+import com.tripplanner.res.plan_save
+import com.tripplanner.res.plan_slow
+import com.tripplanner.res.plan_slow_hint
+import com.tripplanner.res.plan_title
+import com.tripplanner.res.plan_transport
+import com.tripplanner.res.plan_trip_title
+import com.tripplanner.res.plan_when
+import com.tripplanner.ui.base.Load
+import com.tripplanner.ui.base.StateViewModel
+import com.tripplanner.ui.base.UiText
+import com.tripplanner.ui.base.ready
+import com.tripplanner.ui.base.toUiText
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.plus
+import org.jetbrains.compose.resources.stringResource
+
+/** Города и категории, из которых собирается форма подбора. */
+data class PlanOptions(val cities: List<City>, val categories: List<Category>) {
+    /** Каталог пуст: подбирать маршрут не из чего. */
+    val empty: Boolean get() = cities.isEmpty() || categories.isEmpty()
+}
+
+/**
+ * @property plan подобранный сервером маршрут; null — пользователь ещё задаёт параметры
+ * @property createdTripId поездка сохранена — экрану пора открыть её
+ */
+data class PlanState(
+    val options: Load<PlanOptions> = Load(),
+    val city: City? = null,
+    val startDate: LocalDate,
+    val days: Int = 2,
+    val interests: Set<String> = emptySet(),
+    val profile: TravelProfile = TravelProfile.Foot,
+    val pace: Pace = Pace.Normal,
+    val generating: Boolean = false,
+    val plan: Plan? = null,
+    val title: String = "",
+    val createdTripId: String? = null,
+    val message: UiText? = null,
+) {
+    val canGenerate: Boolean get() = city != null && !generating
+    val canSave: Boolean get() = title.isNotBlank() && plan?.days.orEmpty().any { it.stops.isNotEmpty() }
+}
 
 /** Подбор предварительного маршрута: параметры → план от сервера → сохранение как поездки. */
-class PlanViewModel : ViewModel() {
-    private val graph = AppGraph.instance
-
-    var cities by mutableStateOf<List<City>>(emptyList())
-        private set
-    var categories by mutableStateOf<List<Category>>(emptyList())
-        private set
-
-    /** true, пока запрашиваются города и категории для формы. */
-    var initializing by mutableStateOf(true)
-        private set
-
-    /** Текст ошибки, если города и категории получить не удалось. */
-    var optionsError by mutableStateOf<String?>(null)
-        private set
-
-    /** Номер попытки загрузки формы: при повторе скелетон и его таймер начинаются заново. */
-    var attempt by mutableStateOf(0)
-        private set
-
-    var city by mutableStateOf<City?>(null)
-    var startDate by mutableStateOf(today().plus(1, DateTimeUnit.DAY))
-    var days by mutableStateOf(2)
-        private set
-    var interests by mutableStateOf(graph.session.user.value?.interests.orEmpty().toSet())
-        private set
-    var profile by mutableStateOf(TravelProfile.Foot)
-    var pace by mutableStateOf(Pace.Normal)
-
-    var loading by mutableStateOf(false)
-        private set
-    var plan by mutableStateOf<Plan?>(null)
-        private set
-    var title by mutableStateOf("")
-    var message by mutableStateOf<String?>(null)
-
-    val canGenerate: Boolean get() = city != null && !loading
-    val canSave: Boolean get() = title.isNotBlank() && plan?.days.orEmpty().any { it.stops.isNotEmpty() }
-
+class PlanViewModel(
+    private val catalog: CatalogRepository,
+    private val trips: TripRepository,
+    session: SessionStore,
+    startDate: LocalDate = today().plus(1, DateTimeUnit.DAY),
+) : StateViewModel<PlanState>(
+    PlanState(startDate = startDate, interests = session.user.value?.interests.orEmpty().toSet()),
+) {
     init {
         loadOptions()
     }
 
     fun loadOptions() {
-        attempt++
-        initializing = true
-        optionsError = null
-        viewModelScope.launch {
-            try {
-                cities = graph.catalog.cities()
-                categories = graph.catalog.categories()
-                city = cities.firstOrNull()
-            } catch (e: Exception) {
-                optionsError = e.userMessage()
-            } finally {
-                initializing = false
-            }
+        update { it.copy(options = it.options.retry()) }
+        launch(onError = { e -> update { it.copy(options = it.options.failed(e.toUiText())) } }) {
+            val options = PlanOptions(catalog.cities(), catalog.categories())
+            update { it.copy(options = it.options.ready(options), city = it.city ?: options.cities.firstOrNull()) }
         }
     }
 
-    fun changeDays(delta: Int) {
-        days = (days + delta).coerceIn(1, MAX_DAYS)
-    }
+    fun edit(change: PlanState.() -> PlanState) = update { it.change() }
 
-    fun toggleInterest(slug: String) {
-        interests = if (slug in interests) interests - slug else interests + slug
+    fun changeDays(delta: Int) = update { it.copy(days = (it.days + delta).coerceIn(1, MAX_DAYS)) }
+
+    fun toggleInterest(slug: String) = update {
+        it.copy(interests = if (slug in it.interests) it.interests - slug else it.interests + slug)
     }
 
     fun generate() {
-        val from = city ?: return
-        loading = true
-        viewModelScope.launch {
-            try {
-                plan = graph.catalog.plan(GeoPoint(from.lat, from.lon), days, interests.toList(), profile, pace)
-                title = from.name
-            } catch (e: Exception) {
-                message = e.userMessage()
-            } finally {
-                loading = false
-            }
+        val form = current
+        val from = form.city ?: return
+        update { it.copy(generating = true) }
+        launch(onError = { e -> update { it.copy(generating = false, message = e.toUiText()) } }) {
+            val plan = catalog.plan(
+                GeoPoint(from.lat, from.lon), form.days, form.interests.toList(), form.profile, form.pace,
+            )
+            update { it.copy(generating = false, plan = plan, title = from.name) }
         }
     }
 
     /** Возвращает к параметрам, чтобы подобрать маршрут заново. */
-    fun reset() {
-        plan = null
-    }
+    fun reset() = update { it.copy(plan = null) }
 
-    fun save(onCreated: (String) -> Unit) {
-        val current = plan ?: return
-        viewModelScope.launch {
-            val end = startDate.plus(current.days.size - 1, DateTimeUnit.DAY)
-            onCreated(graph.trips.createFromPlan(title, startDate, end, current))
+    fun save() {
+        val form = current
+        val plan = form.plan ?: return
+        launch(onError = { e -> update { it.copy(message = e.toUiText()) } }) {
+            val end = form.startDate.plus(plan.days.size - 1, DateTimeUnit.DAY)
+            val id = trips.createFromPlan(form.title, form.startDate, end, plan)
+            update { it.copy(createdTripId = id) }
         }
     }
+
+    fun messageShown() = update { it.copy(message = null) }
 
     private companion object {
         const val MAX_DAYS = 14
@@ -163,15 +184,21 @@ class PlanViewModel : ViewModel() {
 }
 
 @Composable
-fun PlanScreen(onBack: () -> Unit, onCreated: (String) -> Unit, model: PlanViewModel = viewModel { PlanViewModel() }) {
+fun PlanScreen(
+    onBack: () -> Unit,
+    onCreated: (String) -> Unit,
+    model: PlanViewModel = viewModel { with(AppGraph.instance) { PlanViewModel(catalog, trips, session) } },
+) {
+    val state by model.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    MessageEffect(model.message, snackbar) { model.message = null }
-    val plan = model.plan
+    MessageEffect(state.message, snackbar, model::messageShown)
+    // Поездка сохранена: открыть её — дело экрана, модель о навигации не знает.
+    LaunchedEffect(state.createdTripId) { state.createdTripId?.let(onCreated) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Подбор маршрута") },
+                title = { Text(stringResource(Res.string.plan_title)) },
                 navigationIcon = { BackButton(onBack) },
             )
         },
@@ -186,171 +213,180 @@ fun PlanScreen(onBack: () -> Unit, onCreated: (String) -> Unit, model: PlanViewM
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            val plan = state.plan
+            val options = state.options.value
             when {
-                plan != null -> PlanResult(model, plan, onCreated)
+                plan != null -> PlanResult(state, plan, model)
                 // Сервер подбирает маршрут — по заготовке на каждый запрошенный день.
                 // Запрос при этом продолжается: готовый маршрут сменит и скелетон, и это сообщение.
-                model.loading -> SkeletonOrProblem(
+                state.generating -> SkeletonOrProblem(
                     problem = Problem(
-                        "Маршрут подбирается дольше обычного",
-                        "Подождите ещё немного или проверьте соединение с интернетом",
+                        stringResource(Res.string.plan_slow),
+                        stringResource(Res.string.plan_slow_hint),
                     ),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        repeat(model.days) { PlanDaySkeleton() }
+                        repeat(state.days) { PlanDaySkeleton() }
                     }
                 }
                 // Городов и категорий для формы нет: загружаются, не загрузились или каталог пуст.
-                model.cities.isEmpty() || model.categories.isEmpty() -> {
-                    val error = model.optionsError
-                    SkeletonOrProblem(
-                        problem = when {
-                            model.initializing ->
-                                slowLoadingProblem("Параметры подбора загружаются слишком долго", model::loadOptions)
-                            error != null ->
-                                Problem("Не удалось загрузить параметры подбора", error, "Повторить" to model::loadOptions)
-                            else -> Problem("В каталоге пока нет мест, из которых можно составить маршрут")
-                        },
-                        resetKey = model.attempt,
-                    ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
-                            for (chips in listOf(1, 2, 8, 2, 3)) SectionSkeleton(chips)
-                        }
+                options == null || options.empty -> SkeletonOrProblem(
+                    problem = if (options != null) {
+                        Problem(stringResource(Res.string.plan_options_empty))
+                    } else {
+                        state.options.problem(
+                            Res.string.plan_options_slow, Res.string.plan_options_failed, model::loadOptions,
+                        )
+                    },
+                    resetKey = state.options.attempt,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
+                        for (chips in listOf(1, 2, 8, 2, 3)) SectionSkeleton(chips)
                     }
                 }
-                else -> PlanForm(model)
+                else -> PlanForm(state, options, model)
             }
         }
     }
 }
 
 @Composable
-private fun PlanForm(model: PlanViewModel) {
+private fun PlanForm(state: PlanState, options: PlanOptions, model: PlanViewModel) {
     var pickingDate by remember { mutableStateOf(false) }
 
-    if (model.cities.isNotEmpty()) {
-        Section("Откуда начинать") {
-            var expanded by remember { mutableStateOf(false) }
-            Box {
-                OutlinedButton(onClick = { expanded = true }) {
-                    Text(model.city?.name.orEmpty())
-                    Icon(Icons.Default.ArrowDropDown, contentDescription = null)
-                }
-                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                    for (option in model.cities) {
-                        DropdownMenuItem(
-                            text = { Text("${option.name} · ${placesCount(option.placesCount)}") },
-                            onClick = {
-                                model.city = option
-                                expanded = false
-                            },
-                        )
-                    }
-                }
+    Section(stringResource(Res.string.plan_from)) {
+        var expanded by remember { mutableStateOf(false) }
+        Box {
+            OutlinedButton(onClick = { expanded = true }) {
+                Text(state.city?.name.orEmpty())
+                Icon(Icons.Default.ArrowDropDown, contentDescription = null)
             }
-        }
-    }
-
-    Section("Когда") {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            OutlinedButton(onClick = { pickingDate = true }) {
-                Icon(Icons.Default.DateRange, contentDescription = null)
-                Text("с ${model.startDate.dayMonth()}", Modifier.padding(start = 8.dp))
-            }
-            OutlinedButton(onClick = { model.changeDays(-1) }, enabled = model.days > 1) { Text("−") }
-            Text("${model.days} дн.", style = MaterialTheme.typography.titleMedium)
-            IconButton(onClick = { model.changeDays(1) }) {
-                Icon(Icons.Default.Add, contentDescription = "Больше дней")
-            }
-        }
-    }
-
-    if (model.categories.isNotEmpty()) {
-        Section("Что интересно") {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for (category in model.categories) {
-                    FilterChip(
-                        selected = category.slug in model.interests,
-                        onClick = { model.toggleInterest(category.slug) },
-                        label = { Text(category.name) },
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                for (option in options.cities) {
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                stringResource(
+                                    Res.string.plan_city_option, option.name, placesCount(option.placesCount),
+                                ),
+                            )
+                        },
+                        onClick = {
+                            model.edit { copy(city = option) }
+                            expanded = false
+                        },
                     )
                 }
             }
         }
     }
 
-    Section("Как передвигаться") {
+    Section(stringResource(Res.string.plan_when)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = { pickingDate = true }) {
+                Icon(Icons.Default.DateRange, contentDescription = null)
+                Text(
+                    stringResource(Res.string.plan_from_date, state.startDate.dayMonth()),
+                    Modifier.padding(start = 8.dp),
+                )
+            }
+            val fewer = stringResource(Res.string.plan_fewer_days)
+            OutlinedButton(
+                onClick = { model.changeDays(-1) },
+                enabled = state.days > 1,
+            ) { Text("−", Modifier.semanticsLabel(fewer)) }
+            Text(stringResource(Res.string.plan_days, state.days), style = MaterialTheme.typography.titleMedium)
+            IconButton(onClick = { model.changeDays(1) }) {
+                Icon(Icons.Default.Add, contentDescription = stringResource(Res.string.plan_more_days))
+            }
+        }
+    }
+
+    Section(stringResource(Res.string.plan_interests)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (category in options.categories) {
+                FilterChip(
+                    selected = category.slug in state.interests,
+                    onClick = { model.toggleInterest(category.slug) },
+                    label = { Text(category.name) },
+                )
+            }
+        }
+    }
+
+    Section(stringResource(Res.string.plan_transport)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (option in TravelProfile.entries) {
                 FilterChip(
-                    selected = option == model.profile,
-                    onClick = { model.profile = option },
-                    label = { Text(option.title) },
+                    selected = option == state.profile,
+                    onClick = { model.edit { copy(profile = option) } },
+                    label = { Text(stringResource(option.title)) },
                 )
             }
         }
     }
 
-    Section("Темп") {
+    Section(stringResource(Res.string.plan_pace)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (option in Pace.entries) {
                 FilterChip(
-                    selected = option == model.pace,
-                    onClick = { model.pace = option },
-                    label = { Text(option.title) },
+                    selected = option == state.pace,
+                    onClick = { model.edit { copy(pace = option) } },
+                    label = { Text(stringResource(option.title)) },
                 )
             }
         }
     }
 
-    Button(onClick = model::generate, enabled = model.canGenerate, modifier = Modifier.fillMaxWidth()) {
-        Text("Подобрать маршрут")
+    Button(onClick = model::generate, enabled = state.canGenerate, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(Res.string.plan_generate))
     }
 
     if (pickingDate) {
-        val state = rememberDatePickerState(initialSelectedDateMillis = model.startDate.toPickerMillis())
+        val picker = rememberDatePickerState(initialSelectedDateMillis = state.startDate.toPickerMillis())
         DatePickerDialog(
             onDismissRequest = { pickingDate = false },
             confirmButton = {
                 TextButton(onClick = {
-                    state.selectedDateMillis?.let { model.startDate = pickerMillisToDate(it) }
+                    picker.selectedDateMillis?.let { millis ->
+                        model.edit { copy(startDate = pickerMillisToDate(millis)) }
+                    }
                     pickingDate = false
-                }) { Text("Готово") }
+                }) { Text(stringResource(Res.string.action_done)) }
             },
-            dismissButton = { TextButton(onClick = { pickingDate = false }) { Text("Отмена") } },
+            dismissButton = {
+                TextButton(onClick = { pickingDate = false }) { Text(stringResource(Res.string.action_cancel)) }
+            },
         ) {
-            DatePicker(state)
+            DatePicker(picker)
         }
     }
 }
 
 @Composable
-private fun PlanResult(model: PlanViewModel, plan: Plan, onCreated: (String) -> Unit) {
+private fun PlanResult(state: PlanState, plan: Plan, model: PlanViewModel) {
     if (plan.days.all { it.stops.isEmpty() }) {
         // Сервер ответил, но подходящих мест рядом не нашлось: сохранять нечего.
         ProblemView(
-            Problem(
-                "Подходящих мест не нашлось",
-                "Попробуйте другой город, интересы, темп или способ передвижения",
-            ),
+            Problem(stringResource(Res.string.plan_nothing), stringResource(Res.string.plan_nothing_hint)),
         )
     } else {
         for (day in plan.days) {
-            PlanDayCard(day, date = model.startDate.plus(day.dayIndex, DateTimeUnit.DAY))
+            PlanDayCard(day, date = state.startDate.plus(day.dayIndex, DateTimeUnit.DAY))
         }
         OutlinedTextField(
-            value = model.title,
-            onValueChange = { model.title = it },
-            label = { Text("Название поездки") },
+            value = state.title,
+            onValueChange = { model.edit { copy(title = it) } },
+            label = { Text(stringResource(Res.string.plan_trip_title)) },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
-        Button(onClick = { model.save(onCreated) }, enabled = model.canSave, modifier = Modifier.fillMaxWidth()) {
-            Text("Сохранить как поездку")
+        Button(onClick = model::save, enabled = state.canSave, modifier = Modifier.fillMaxWidth()) {
+            Text(stringResource(Res.string.plan_save))
         }
     }
     OutlinedButton(onClick = model::reset, modifier = Modifier.fillMaxWidth()) {
-        Text("Изменить параметры")
+        Text(stringResource(Res.string.plan_change))
     }
 }
 
@@ -358,12 +394,15 @@ private fun PlanResult(model: PlanViewModel, plan: Plan, onCreated: (String) -> 
 private fun PlanDayCard(day: PlanDay, date: LocalDate) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("День ${day.dayIndex + 1} · ${date.weekdayDayMonth()}", style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(Res.string.plan_day_title, day.dayIndex + 1, date.weekdayDayMonth()),
+                style = MaterialTheme.typography.titleMedium,
+            )
             if (day.stops.isNotEmpty()) {
-                Text(
-                    "${formatDistance(day.distanceM)} в пути · всего ${formatDuration(day.durationMin)}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                Hint(
+                    stringResource(
+                        Res.string.plan_day_summary, formatDistance(day.distanceM), formatDuration(day.durationMin),
+                    ),
                 )
             }
             for (stop in day.stops) {
@@ -384,13 +423,5 @@ private fun PlanDayCard(day: PlanDay, date: LocalDate) {
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun Section(title: String, content: @Composable () -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        content()
     }
 }

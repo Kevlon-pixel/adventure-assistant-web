@@ -15,6 +15,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -31,78 +32,105 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.tripplanner.data.AppGraph
-import com.tripplanner.data.userMessage
+import com.tripplanner.AppGraph
+import com.tripplanner.data.CatalogRepository
+import com.tripplanner.data.TripRepository
+import com.tripplanner.model.GeoPoint
 import com.tripplanner.model.Place
 import com.tripplanner.model.Trip
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.stateIn
+import com.tripplanner.res.Res
+import com.tripplanner.res.action_cancel
+import com.tripplanner.res.catalog_add_to_trip
+import com.tripplanner.res.day_number
+import com.tripplanner.res.map_open_in
+import com.tripplanner.res.place_add_to_day
+import com.tripplanner.res.place_added
+import com.tripplanner.res.place_address
+import com.tripplanner.res.place_failed
+import com.tripplanner.res.place_hours
+import com.tripplanner.res.place_phone
+import com.tripplanner.res.place_slow
+import com.tripplanner.res.place_visit
+import com.tripplanner.res.place_website
+import com.tripplanner.res.place_which_day
+import com.tripplanner.res.place_which_trip
+import com.tripplanner.res.place_wikipedia
+import com.tripplanner.ui.base.Load
+import com.tripplanner.ui.base.StateViewModel
+import com.tripplanner.ui.base.UiText
+import com.tripplanner.ui.base.ready
+import com.tripplanner.ui.base.toUiText
+import com.tripplanner.ui.base.uiText
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 
-class PlaceViewModel(private val placeId: String) : ViewModel() {
-    private val graph = AppGraph.instance
+/**
+ * @property trips поездки пользователя: в одну из них место можно добавить
+ */
+data class PlaceState(
+    val place: Load<Place> = Load(),
+    val categoryName: String? = null,
+    val trips: List<Trip> = emptyList(),
+    val message: UiText? = null,
+)
 
-    var place by mutableStateOf<Place?>(null)
-        private set
-    var categoryName by mutableStateOf<String?>(null)
-        private set
-    var message by mutableStateOf<String?>(null)
-
-    /** Текст ошибки, если карточку не удалось получить ни с сервера, ни из сохранённых на устройстве. */
-    var loadError by mutableStateOf<String?>(null)
-        private set
-
-    /** Номер попытки загрузки: при повторе скелетон и его таймер начинаются заново. */
-    var attempt by mutableStateOf(0)
-        private set
-
-    val trips = graph.trips.observeTrips().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+class PlaceViewModel(
+    private val placeId: String,
+    private val catalog: CatalogRepository,
+    private val trips: TripRepository,
+) : StateViewModel<PlaceState>(PlaceState()) {
 
     init {
+        viewModelScope.launch {
+            trips.observeTrips().collect { list -> update { it.copy(trips = list.map { summary -> summary.trip }) } }
+        }
         load()
     }
 
     fun load() {
-        attempt++
-        loadError = null
-        viewModelScope.launch {
-            try {
-                val loaded = graph.catalog.place(placeId)
-                place = loaded
-                categoryName = runCatching { graph.catalog.categories() }.getOrNull()
-                    ?.firstOrNull { it.slug == loaded.category }?.name
-            } catch (e: Exception) {
-                loadError = e.userMessage()
-            }
+        update { it.copy(place = it.place.retry()) }
+        launch(onError = { e -> update { it.copy(place = it.place.failed(e.toUiText())) } }) {
+            val loaded = catalog.place(placeId)
+            update { it.copy(place = it.place.ready(loaded)) }
+            // Название категории — дополнение: без него карточка всё равно показывается.
+            val name = runCatching { catalog.categories() }.getOrNull()
+                ?.firstOrNull { it.slug == loaded.category }?.name
+            update { it.copy(categoryName = name) }
         }
     }
 
     fun addToTrip(tripId: String, dayIndex: Int) {
-        val current = place ?: return
-        viewModelScope.launch {
-            graph.trips.addPlace(tripId, current, dayIndex)
-            message = "Добавлено в поездку"
+        val place = current.place.value ?: return
+        launch(onError = { e -> update { it.copy(message = e.toUiText()) } }) {
+            trips.addPlace(tripId, place, dayIndex)
+            update { it.copy(message = uiText(Res.string.place_added)) }
         }
     }
+
+    fun messageShown() = update { it.copy(message = null) }
 }
 
+/**
+ * @param tripId и [dayIndex] заданы, когда карточку открыли при выборе места для дня
+ *   поездки: тогда место добавляется сразу в этот день
+ */
 @Composable
 fun PlaceScreen(
     placeId: String,
     tripId: String?,
     dayIndex: Int?,
     onBack: () -> Unit,
-    model: PlaceViewModel = viewModel { PlaceViewModel(placeId) },
+    model: PlaceViewModel = viewModel { with(AppGraph.instance) { PlaceViewModel(placeId, catalog, trips) } },
 ) {
+    val state by model.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    MessageEffect(model.message, snackbar) { model.message = null }
-    val place = model.place
-    val trips by model.trips.collectAsStateWithLifecycle()
+    MessageEffect(state.message, snackbar, model::messageShown)
+    val place = state.place.value
     var choosingTrip by remember { mutableStateOf(false) }
+    var choosingMap by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -114,15 +142,10 @@ fun PlaceScreen(
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         if (place == null) {
-            val error = model.loadError
             SkeletonOrProblem(
-                problem = if (error != null) {
-                    Problem("Не удалось открыть место", error, "Повторить" to model::load)
-                } else {
-                    slowLoadingProblem("Место загружается слишком долго", model::load)
-                },
+                problem = state.place.problem(Res.string.place_slow, Res.string.place_failed, model::load),
                 modifier = Modifier.padding(padding),
-                resetKey = model.attempt,
+                resetKey = state.place.attempt,
             ) { PlaceDetailsSkeleton() }
             return@Scaffold
         }
@@ -132,7 +155,7 @@ fun PlaceScreen(
         ) {
             place.imageUrl?.let { url ->
                 NetworkImage(
-                    url = resolveImageUrl(url),
+                    url = LocalImageUrls.current.full(url),
                     contentDescription = place.name,
                     modifier = Modifier.fillMaxWidth().height(240.dp),
                 )
@@ -140,30 +163,30 @@ fun PlaceScreen(
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(place.name, style = MaterialTheme.typography.headlineSmall)
 
-                val subtitle = listOfNotNull(model.categoryName, place.city).joinToString(" · ")
+                val subtitle = listOfNotNull(state.categoryName, place.city).joinToString(" · ")
                 if (subtitle.isNotEmpty()) {
                     Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
 
                 if (tripId != null && dayIndex != null) {
                     Button(onClick = { model.addToTrip(tripId, dayIndex) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Добавить в день ${dayIndex + 1}")
+                        Text(stringResource(Res.string.place_add_to_day, dayIndex + 1))
                     }
-                } else if (trips.isNotEmpty()) {
+                } else if (state.trips.isNotEmpty()) {
                     // Без единой поездки добавлять некуда — кнопка не показывается.
                     Button(onClick = { choosingTrip = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Добавить в поездку")
+                        Text(stringResource(Res.string.catalog_add_to_trip))
                     }
                 }
 
                 place.description?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
 
-                Fact("На посещение", formatDuration(place.visitDurationMin))
-                place.address?.let { Fact("Адрес", it) }
-                place.openingHours?.let { Fact("Часы работы", it) }
-                place.phone?.let { Fact("Телефон", it) }
-                place.website?.let { LinkFact("Сайт", it) }
-                place.wikipediaUrl?.let { LinkFact("Википедия", it) }
+                Fact(stringResource(Res.string.place_visit), formatDuration(place.visitDurationMin))
+                place.address?.let { Fact(stringResource(Res.string.place_address), it) }
+                place.openingHours?.let { Fact(stringResource(Res.string.place_hours), it) }
+                place.phone?.let { Fact(stringResource(Res.string.place_phone), it) }
+                place.website?.let { LinkFact(stringResource(Res.string.place_website), it) }
+                place.wikipediaUrl?.let { LinkFact(stringResource(Res.string.place_wikipedia), it) }
             }
             PlannerMap(
                 markers = listOf(MapMarker(place.id, place.lat, place.lon)),
@@ -173,13 +196,22 @@ fun PlaceScreen(
                     .padding(horizontal = 16.dp)
                     .clip(RoundedCornerShape(12.dp)),
             )
+            OutlinedButton(
+                onClick = { choosingMap = true },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            ) {
+                Text(stringResource(Res.string.map_open_in))
+            }
             Spacer(Modifier.height(8.dp))
         }
     }
 
+    if (choosingMap && place != null) {
+        ExternalMapsDialog(GeoPoint(place.lat, place.lon), onDismiss = { choosingMap = false })
+    }
     if (choosingTrip) {
         TripDayDialog(
-            trips = trips.map { it.trip },
+            trips = state.trips,
             onDismiss = { choosingTrip = false },
             onChosen = { chosenTrip, chosenDay ->
                 choosingTrip = false
@@ -220,23 +252,23 @@ private fun TripDayDialog(trips: List<Trip>, onDismiss: () -> Unit, onChosen: (t
     val chosen = trip
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (chosen == null) "В какую поездку?" else "В какой день?") },
+        title = {
+            Text(stringResource(if (chosen == null) Res.string.place_which_trip else Res.string.place_which_day))
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (chosen == null) {
                     for (candidate in trips) {
                         ListItem(
                             headlineContent = { Text(candidate.title) },
-                            supportingContent = {
-                                Text(formatDateRange(parseDate(candidate.startDate), parseDate(candidate.endDate)))
-                            },
+                            supportingContent = { Text(formatDateRange(candidate.startDate, candidate.endDate)) },
                             modifier = Modifier.clickable { trip = candidate },
                         )
                     }
                 } else {
-                    tripDays(parseDate(chosen.startDate), parseDate(chosen.endDate)).forEachIndexed { index, date ->
+                    tripDays(chosen.startDate, chosen.endDate).forEachIndexed { index, date ->
                         ListItem(
-                            headlineContent = { Text("День ${index + 1}") },
+                            headlineContent = { Text(stringResource(Res.string.day_number, index + 1)) },
                             supportingContent = { Text(date.weekdayDayMonth()) },
                             modifier = Modifier.clickable { onChosen(chosen.id, index) },
                         )
@@ -245,6 +277,6 @@ private fun TripDayDialog(trips: List<Trip>, onDismiss: () -> Unit, onChosen: (t
             }
         },
         confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.action_cancel)) } },
     )
 }

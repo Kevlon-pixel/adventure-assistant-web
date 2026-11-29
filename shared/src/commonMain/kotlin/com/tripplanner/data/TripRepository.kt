@@ -1,8 +1,5 @@
 package com.tripplanner.data
 
-import app.cash.sqldelight.coroutines.asFlow
-import app.cash.sqldelight.coroutines.mapToList
-import app.cash.sqldelight.coroutines.mapToOneOrNull
 import com.tripplanner.model.Place
 import com.tripplanner.model.Plan
 import com.tripplanner.model.PlannedItem
@@ -15,6 +12,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalTime
 import kotlinx.datetime.daysUntil
 
 /**
@@ -26,55 +24,18 @@ class TripRepository(
     private val sync: SyncManager,
     private val photos: PhotoStore,
 ) {
-    private val q = store.queries
     private val io = Dispatchers.Default
 
     // --- Чтение ---
 
-    fun observeTrips(): Flow<List<TripSummary>> = q.selectTrips().asFlow().mapToList(io).map { rows ->
-        rows.map { row ->
-            TripSummary(
-                trip = Trip(
-                    id = row.id,
-                    title = row.title,
-                    description = row.description,
-                    startDate = row.start_date,
-                    endDate = row.end_date,
-                    coverUrl = row.cover_url,
-                    updatedAt = row.updated_at,
-                ),
-                itemsCount = row.items_count.toInt(),
-            )
-        }
-    }
+    fun observeTrips(): Flow<List<TripSummary>> = store.observeTrips()
 
-    fun observeTrip(id: String): Flow<Trip?> =
-        q.selectTrip(id).asFlow().mapToOneOrNull(io).map { row -> row?.toModel()?.takeIf { it.deletedAt == null } }
+    /** Поездка либо null, если её нет или она удалена. */
+    fun observeTrip(id: String): Flow<Trip?> = store.observeTrip(id).map { it?.takeIf { trip -> trip.deletedAt == null } }
 
-    fun observeItems(tripId: String): Flow<List<PlannedItem>> =
-        q.selectItems(tripId).asFlow().mapToList(io).map { rows ->
-            rows.map { row ->
-                PlannedItem(
-                    item = TripItem(
-                        id = row.id,
-                        tripId = row.trip_id,
-                        placeId = row.place_id,
-                        customTitle = row.custom_title,
-                        customLat = row.custom_lat,
-                        customLon = row.custom_lon,
-                        dayIndex = row.day_index.toInt(),
-                        position = row.position.toInt(),
-                        startTime = row.start_time,
-                        durationMin = row.duration_min?.toInt(),
-                        updatedAt = row.updated_at,
-                    ),
-                    place = row.place_json?.let(::decodePlace),
-                )
-            }
-        }
+    fun observeItems(tripId: String): Flow<List<PlannedItem>> = store.observeItems(tripId)
 
-    fun observeNotes(tripId: String): Flow<List<TripNote>> =
-        q.selectNotes(tripId).asFlow().mapToList(io).map { rows -> rows.map { it.toModel() } }
+    fun observeNotes(tripId: String): Flow<List<TripNote>> = store.observeNotes(tripId)
 
     // --- Поездка ---
 
@@ -86,29 +47,25 @@ class TripRepository(
         startDate: LocalDate,
         endDate: LocalDate,
     ): String = write {
-        val existing = id?.let { q.selectTrip(it).executeAsOneOrNull()?.toModel() }
+        val existing = id?.let(store::trip)
         val now = nowIso()
         val trip = Trip(
             id = existing?.id ?: newId(),
             title = title.trim(),
             description = description?.trim()?.takeIf { it.isNotEmpty() },
-            startDate = startDate.toString(),
-            endDate = endDate.toString(),
+            startDate = startDate,
+            endDate = endDate,
             coverUrl = existing?.coverUrl,
             updatedAt = now,
         )
-        q.transaction {
+        store.transaction {
             store.upsert(trip, dirty = true)
             // Поездку сократили — пункты из исчезнувших дней переезжают в конец последнего дня,
             // иначе они остались бы в базе, но пропали с экрана.
             val lastDay = startDate.daysUntil(endDate)
-            val overflow = q.selectItemsAfterDay(trip.id, lastDay.toLong()).executeAsList()
             var position = nextPosition(trip.id, lastDay)
-            for (row in overflow) {
-                store.upsert(
-                    row.toModel().copy(dayIndex = lastDay, position = position++, updatedAt = now),
-                    dirty = true,
-                )
+            for (item in store.itemsAfterDay(trip.id, lastDay)) {
+                store.upsert(item.copy(dayIndex = lastDay, position = position++, updatedAt = now), dirty = true)
             }
         }
         trip.id
@@ -116,21 +73,21 @@ class TripRepository(
 
     suspend fun deleteTrip(id: String) {
         val localPhotos = write {
-            val trip = q.selectTrip(id).executeAsOneOrNull()?.toModel() ?: return@write emptyList()
+            val trip = store.trip(id) ?: return@write emptyList()
             val now = nowIso()
             // Достаточно пометить удалённой саму поездку: её пункты и заметки сервер и другие
             // устройства перестают показывать вместе с ней.
             val orphaned = mutableListOf<String>()
-            q.transaction {
+            store.transaction {
                 store.upsert(trip.copy(deletedAt = now, updatedAt = now), dirty = true)
                 // Ещё не загруженные фото заметок этой поездки больше не нужны: ссылки на них
                 // убираются, чтобы синхронизация не пыталась отправить удалённые файлы.
-                for (row in q.selectNotes(id).executeAsList()) {
-                    val note = row.toModel()
+                for (note in store.notes(id)) {
                     val local = note.photos.filter(::isLocalPhoto)
                     if (local.isNotEmpty()) {
                         orphaned += local
-                        store.upsert(note.copy(photos = note.photos - local.toSet()), dirty = row.dirty == 1L)
+                        // Заметка с локальной ссылкой заведомо не отправлена: пометка остаётся.
+                        store.upsert(note.copy(photos = note.photos - local.toSet()), dirty = true)
                     }
                 }
             }
@@ -142,7 +99,7 @@ class TripRepository(
     // --- Пункты расписания ---
 
     suspend fun addPlace(tripId: String, place: Place, dayIndex: Int) = write {
-        q.transaction {
+        store.transaction {
             store.savePlaces(listOf(place))
             store.upsert(
                 TripItem(
@@ -160,21 +117,21 @@ class TripRepository(
     }
 
     suspend fun removeItem(id: String) = write {
-        val item = q.selectItem(id).executeAsOneOrNull()?.toModel() ?: return@write
+        val item = store.item(id) ?: return@write
         val now = nowIso()
         store.upsert(item.copy(deletedAt = now, updatedAt = now), dirty = true)
     }
 
     /** Сдвигает пункт внутри дня: delta = -1 — выше, +1 — ниже. */
     suspend fun moveItem(id: String, delta: Int) = write {
-        val item = q.selectItem(id).executeAsOneOrNull()?.toModel() ?: return@write
-        val day = q.selectItemsOfDay(item.tripId, item.dayIndex.toLong()).executeAsList().map { it.toModel() }
+        val item = store.item(id) ?: return@write
+        val day = store.itemsOfDay(item.tripId, item.dayIndex)
         val from = day.indexOfFirst { it.id == id }
         val to = from + delta
         if (from < 0 || to !in day.indices) return@write
         val reordered = day.toMutableList().apply { add(to, removeAt(from)) }
         val now = nowIso()
-        q.transaction {
+        store.transaction {
             // Позиции перенумеровываются подряд; записываются только реально изменившиеся строки.
             reordered.forEachIndexed { index, row ->
                 if (row.position != index) store.upsert(row.copy(position = index, updatedAt = now), dirty = true)
@@ -183,7 +140,7 @@ class TripRepository(
     }
 
     suspend fun moveItemToDay(id: String, dayIndex: Int) = write {
-        val item = q.selectItem(id).executeAsOneOrNull()?.toModel() ?: return@write
+        val item = store.item(id) ?: return@write
         if (item.dayIndex == dayIndex) return@write
         store.upsert(
             item.copy(dayIndex = dayIndex, position = nextPosition(item.tripId, dayIndex), updatedAt = nowIso()),
@@ -191,8 +148,8 @@ class TripRepository(
         )
     }
 
-    suspend fun setItemSchedule(id: String, startTime: String?, durationMin: Int?) = write {
-        val item = q.selectItem(id).executeAsOneOrNull()?.toModel() ?: return@write
+    suspend fun setItemSchedule(id: String, startTime: LocalTime?, durationMin: Int?) = write {
+        val item = store.item(id) ?: return@write
         store.upsert(item.copy(startTime = startTime, durationMin = durationMin, updatedAt = nowIso()), dirty = true)
     }
 
@@ -206,7 +163,7 @@ class TripRepository(
      */
     suspend fun saveNote(id: String?, tripId: String, text: String, photos: List<String> = emptyList()) {
         val removed = write {
-            val existing = id?.let { q.selectNote(it).executeAsOneOrNull()?.toModel() }
+            val existing = id?.let(store::note)
             val now = nowIso()
             val note = existing?.copy(text = text.trim(), photos = photos, updatedAt = now)
                 ?: TripNote(
@@ -225,7 +182,7 @@ class TripRepository(
 
     suspend fun deleteNote(id: String) {
         val removed = write {
-            val note = q.selectNote(id).executeAsOneOrNull()?.toModel() ?: return@write emptyList()
+            val note = store.note(id) ?: return@write emptyList()
             val now = nowIso()
             // На сервер уходит метка удаления; ссылок на файлы устройства в ней быть не должно.
             store.upsert(
@@ -245,11 +202,11 @@ class TripRepository(
         val trip = Trip(
             id = newId(),
             title = title.trim(),
-            startDate = startDate.toString(),
-            endDate = endDate.toString(),
+            startDate = startDate,
+            endDate = endDate,
             updatedAt = now,
         )
-        q.transaction {
+        store.transaction {
             store.upsert(trip, dirty = true)
             store.savePlaces(plan.days.flatMap { day -> day.stops.map { it.place } })
             for (day in plan.days) {
@@ -276,7 +233,7 @@ class TripRepository(
     // --- Внутреннее ---
 
     private fun nextPosition(tripId: String, dayIndex: Int): Int =
-        (q.selectItemsOfDay(tripId, dayIndex.toLong()).executeAsList().maxOfOrNull { it.position } ?: -1).toInt() + 1
+        (store.itemsOfDay(tripId, dayIndex).maxOfOrNull { it.position } ?: -1) + 1
 
     /** Стирает с устройства файлы фотографий, которые ещё не были загружены на сервер. */
     private suspend fun deleteLocalPhotos(refs: Collection<String>) {

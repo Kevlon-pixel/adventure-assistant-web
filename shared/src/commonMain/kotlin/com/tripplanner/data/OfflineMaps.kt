@@ -1,39 +1,13 @@
 package com.tripplanner.data
 
 import com.tripplanner.model.GeoPoint
-import io.github.vinceglb.filekit.FileKit
-import io.github.vinceglb.filekit.absolutePath
-import io.github.vinceglb.filekit.div
-import io.github.vinceglb.filekit.filesDir
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.tan
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.flow.map
-import kotlinx.io.files.Path
-import org.maplibre.compose.map.DefaultMapRuntime
-import org.maplibre.compose.offline.DownloadProgress
-import org.maplibre.compose.offline.DownloadStatus
-import org.maplibre.compose.offline.OfflinePack
-import org.maplibre.compose.offline.OfflinePackDefinition
-import org.maplibre.compose.offline.OfflineStorage
-import org.maplibre.compose.offline.OfflineStorageState
-import org.maplibre.compose.offline.offlineStorage
-import org.maplibre.compose.resource.MapResourceKind
-import org.maplibre.compose.resource.MapResourceLoad
-import org.maplibre.compose.resource.MapResourceProvider
-import org.maplibre.compose.util.ExperimentalMaplibreComposeApi
-import org.maplibre.spatialk.geojson.BoundingBox
-
-// Векторная карта на данных OpenStreetMap; ключ доступа не нужен.
-const val MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty"
 
 /** Глубже этого масштаба у карты отдельных тайлов нет: дальше она увеличивает те же данные. */
 const val OFFLINE_MAX_ZOOM = 14
@@ -112,119 +86,45 @@ fun downloadFraction(completed: Long, required: Long): Float =
     if (required <= 0) 0f else (completed.toFloat() / required).coerceIn(0f, 1f)
 
 /**
- * Относится ли адрес к файлу шрифта с иероглифами (китайскими, японскими, корейскими).
- * Адрес оканчивается диапазоном символов: `…/Noto Sans Bold/19968-20223.pbf`.
+ * Что известно о сохранённой карте поездки.
+ *
+ * @property style вид, в котором карта сохранена или сохраняется: в нём её и нужно показывать,
+ *   в другом виде без сети она не нарисуется; null — сохранённой карты нет
  */
-fun isIdeographGlyphs(url: String): Boolean {
-    val start = url.substringAfterLast('/').substringBefore('-').toIntOrNull() ?: return false
-    return start in 0x3000..0x9FFF || start in 0xAC00..0xD7FF || start in 0xF900..0xFAFF
-}
-
-/** Что известно о сохранённой карте поездки. */
 sealed interface OfflineMapState {
+    val style: MapStyle? get() = null
+
     /** Хранилище ещё открывается либо недоступно — показывать нечего. */
     data object Unknown : OfflineMapState
 
     data object NotSaved : OfflineMapState
 
-    data class Downloading(val fraction: Float) : OfflineMapState
+    data class Downloading(val fraction: Float, override val style: MapStyle? = null) : OfflineMapState
 
     /** Загрузка начата, но не идёт: приложение закрывали раньше, чем она закончилась. */
-    data class Paused(val fraction: Float) : OfflineMapState
+    data class Paused(val fraction: Float, override val style: MapStyle? = null) : OfflineMapState
 
     /** @property area сохранённый участок: по нему видно, вмещает ли он поездку после правок */
-    data class Saved(val bytes: Long, val area: MapArea) : OfflineMapState
+    data class Saved(val bytes: Long, val area: MapArea, override val style: MapStyle? = null) : OfflineMapState
 
     data object Failed : OfflineMapState
 }
 
 /**
- * Карты поездок, сохранённые для работы без сети. Тайлы лежат в базе самого движка карты:
- * сохранённый участок он показывает без сети сам, отдельного режима для этого нет.
- * К каждому участку приписан id поездки, по нему участок и находится.
+ * Карты поездок, сохранённые для работы без сети. Слой данных знает только это
+ * описание; хранит карты движок карты — см. `map/MapLibreOfflineMaps.kt`.
  */
-class OfflineMaps {
-    private val storage: OfflineStorage by lazy { DefaultMapRuntime.instance.offlineStorage }
+interface OfflineMaps {
+    fun observe(tripId: String): Flow<OfflineMapState>
 
-    /**
-     * Настраивает движок карты; вызывается до первого показа карты.
-     *
-     * База карты переносится из каталога кэша в каталог данных приложения: кэш система
-     * вправе стереть, когда на устройстве мало места.
-     *
-     * Шрифты иероглифов движок не получает: вместо запроса в сеть ему сразу отдаётся пустой
-     * ответ. Иначе в каждый сохраняемый участок попадают все иероглифы всех шрифтов карты —
-     * около 55 МБ против 10 МБ на всё остальное. Цена — иероглифы на карте не рисуются.
-     */
-    @OptIn(ExperimentalMaplibreComposeApi::class)
-    fun configure() {
-        val file = Path((FileKit.filesDir / "maps" / "map.db").absolutePath())
-        DefaultMapRuntime.configure {
-            cacheFile = file
-            resourceProvider = MapResourceProvider(
-                accepts = { it.kind == MapResourceKind.Glyphs && isIdeographGlyphs(it.url) },
-                load = { MapResourceLoad.NoContent() },
-            )
-        }
-    }
-
-    @OptIn(ExperimentalCoroutinesApi::class)
-    fun observe(tripId: String): Flow<OfflineMapState> = storage.state.flatMapLatest { state ->
-        if (state !is OfflineStorageState.Ready) return@flatMapLatest flowOf(OfflineMapState.Unknown)
-        val pack = state.packs.lastOrNull { it.tripId == tripId }
-            ?: return@flatMapLatest flowOf(OfflineMapState.NotSaved)
-        pack.downloadProgress.map { it.toState(pack) }
-    }
-
-    /** Скачивает участок для поездки. Если карта поездки уже была сохранена, заменяет её. */
-    suspend fun download(tripId: String, area: MapArea) {
-        val previous = packs().filter { it.tripId == tripId }
-        val definition = OfflinePackDefinition.TilePyramid(
-            styleUrl = MAP_STYLE,
-            bounds = BoundingBox(west = area.west, south = area.south, east = area.east, north = area.north),
-            // У векторной карты тайлы от плотности экрана не зависят; значки берутся обеих плотностей.
-            pixelRatio = 2f,
-            maxZoom = offlineMaxZoom(area).toDouble(),
-        )
-        val pack = storage.create(definition, tripId.encodeToByteArray())
-        storage.resume(pack)
-        // Прежний участок стираем после создания нового: общие тайлы остаются и повторно не качаются.
-        previous.forEach { storage.delete(it) }
-    }
+    /** Скачивает участок для поездки в заданном виде. Если карта поездки уже была сохранена, заменяет её. */
+    suspend fun download(tripId: String, area: MapArea, style: MapStyle)
 
     /** Продолжает загрузку, прерванную закрытием приложения или сбоем сети. */
-    suspend fun resume(tripId: String) {
-        packs().filter { it.tripId == tripId }.forEach(storage::resume)
-    }
+    suspend fun resume(tripId: String)
 
-    suspend fun remove(tripId: String) {
-        packs().filter { it.tripId == tripId }.forEach { storage.delete(it) }
-    }
+    suspend fun remove(tripId: String)
 
     /** Стирает карты поездок, которых на устройстве больше нет. */
-    suspend fun retainOnly(tripIds: Set<String>) {
-        packs().filter { it.tripId !in tripIds }.forEach { storage.delete(it) }
-    }
-
-    private suspend fun packs(): Set<OfflinePack> =
-        (storage.state.first { it !is OfflineStorageState.Loading } as? OfflineStorageState.Ready)?.packs.orEmpty()
-}
-
-private val OfflinePack.tripId: String? get() = metadata.value?.decodeToString()
-
-private fun DownloadProgress.toState(pack: OfflinePack): OfflineMapState = when (this) {
-    is DownloadProgress.Healthy -> {
-        val fraction = downloadFraction(completedResourceCount, requiredResourceCount)
-        val bounds = (pack.definition as? OfflinePackDefinition.TilePyramid)?.bounds
-        when (status) {
-            DownloadStatus.Complete if bounds != null -> OfflineMapState.Saved(
-                bytes = completedResourceBytes,
-                area = MapArea(bounds.west, bounds.south, bounds.east, bounds.north),
-            )
-            DownloadStatus.Paused -> OfflineMapState.Paused(fraction)
-            else -> OfflineMapState.Downloading(fraction)
-        }
-    }
-    is DownloadProgress.Error, is DownloadProgress.TileLimitExceeded -> OfflineMapState.Failed
-    else -> OfflineMapState.Unknown
+    suspend fun retainOnly(tripIds: Set<String>)
 }

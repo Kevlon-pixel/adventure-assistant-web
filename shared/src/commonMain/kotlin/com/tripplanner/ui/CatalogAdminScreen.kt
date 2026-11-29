@@ -33,15 +33,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.tripplanner.data.AppGraph
-import com.tripplanner.data.userMessage
+import com.tripplanner.AppGraph
+import com.tripplanner.data.CatalogRepository
 import com.tripplanner.model.Category
 import com.tripplanner.model.CategoryCreate
 import com.tripplanner.model.CategoryUpdate
-import kotlinx.coroutines.launch
+import com.tripplanner.res.Res
+import com.tripplanner.res.action_cancel
+import com.tripplanner.res.action_save
+import com.tripplanner.res.category_code
+import com.tripplanner.res.category_code_hint
+import com.tripplanner.res.category_delete
+import com.tripplanner.res.category_edit
+import com.tripplanner.res.category_name
+import com.tripplanner.res.category_new
+import com.tripplanner.res.category_summary
+import com.tripplanner.res.category_visit
+import com.tripplanner.res.category_visit_hint
+import com.tripplanner.res.moderator_panel_categories
+import com.tripplanner.res.moderator_panel_places
+import com.tripplanner.res.place_edit_new
+import com.tripplanner.ui.base.Load
+import com.tripplanner.ui.base.StateViewModel
+import com.tripplanner.ui.base.UiText
+import com.tripplanner.ui.base.ready
+import com.tripplanner.ui.base.toUiText
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Каталог глазами модератора: тот же поиск и фильтр, но в выдаче есть и скрытые места,
@@ -53,10 +72,10 @@ import kotlinx.coroutines.launch
 fun CatalogManageScreen(
     onBack: () -> Unit,
     onEditPlace: (String?) -> Unit,
-    model: CatalogViewModel = viewModel(key = "manage") { CatalogViewModel(manage = true) },
+    model: CatalogViewModel = catalogViewModel("manage", manage = true),
 ) {
     CatalogScaffold(
-        title = "Места каталога",
+        title = stringResource(Res.string.moderator_panel_places),
         model = model,
         onOpenPlace = onEditPlace,
         navigationIcon = { BackButton(onBack) },
@@ -65,7 +84,7 @@ fun CatalogManageScreen(
             ExtendedFloatingActionButton(
                 onClick = { onEditPlace(null) },
                 icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text("Новое место") },
+                text = { Text(stringResource(Res.string.place_edit_new)) },
             )
         },
     )
@@ -73,63 +92,44 @@ fun CatalogManageScreen(
 
 // --- Категории ---
 
-class CategoriesViewModel : ViewModel() {
-    private val graph = AppGraph.instance
+data class CategoriesState(val categories: Load<List<Category>> = Load(), val message: UiText? = null)
 
-    var categories by mutableStateOf<List<Category>>(emptyList())
-        private set
-    var loading by mutableStateOf(true)
-        private set
-    var loadError by mutableStateOf<String?>(null)
-        private set
-
-    /** Номер попытки загрузки: при повторе скелетон начинается заново. */
-    var attempt by mutableStateOf(0)
-        private set
-    var message by mutableStateOf<String?>(null)
+class CategoriesViewModel(private val catalog: CatalogRepository) :
+    StateViewModel<CategoriesState>(CategoriesState()) {
 
     init {
         load()
     }
 
     fun load() {
-        attempt++
-        loading = categories.isEmpty()
-        loadError = null
-        viewModelScope.launch {
-            runCatching { graph.catalog.categories() }
-                .onSuccess { categories = it }
-                .onFailure { loadError = it.userMessage() }
-            loading = false
-        }
+        update { it.copy(categories = it.categories.retry()) }
+        refresh()
     }
 
     fun create(slug: String, name: String, visitMin: Int) =
-        change { graph.catalog.createCategory(CategoryCreate(slug.trim(), name.trim(), visitMin)) }
+        change { catalog.createCategory(CategoryCreate(slug.trim(), name.trim(), visitMin)) }
 
-    fun update(category: Category, name: String, visitMin: Int) =
-        change { graph.catalog.updateCategory(category.id, CategoryUpdate(name.trim(), visitMin)) }
+    fun modify(category: Category, name: String, visitMin: Int) =
+        change { catalog.updateCategory(category.id, CategoryUpdate(name.trim(), visitMin)) }
 
-    fun delete(category: Category) = change { graph.catalog.deleteCategory(category.id) }
+    fun delete(category: Category) = change { catalog.deleteCategory(category.id) }
 
-    private fun change(block: suspend () -> Unit) {
-        viewModelScope.launch {
-            try {
-                block()
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                message = categoryErrorText(e)
-            }
-            load()
+    fun messageShown() = update { it.copy(message = null) }
+
+    /** Перечитывает список, не убирая уже показанный. */
+    private fun refresh() {
+        launch(onError = { e -> update { it.copy(categories = it.categories.failed(e.toUiText())) } }) {
+            val loaded = catalog.categories()
+            update { it.copy(categories = it.categories.ready(loaded)) }
         }
     }
-}
 
-/** Отказы сервера, причину которых стоит объяснить по-русски. */
-private fun categoryErrorText(error: Throwable): String = when (error.message) {
-    "Category still has places" -> "В категории есть места: сначала перенесите их в другую"
-    "Category with this slug already exists" -> "Категория с таким кодом уже есть"
-    else -> error.userMessage()
+    private fun change(action: suspend () -> Unit) {
+        launch(onError = { e -> update { it.copy(message = e.toUiText()) } }) {
+            action()
+            refresh()
+        }
+    }
 }
 
 /** Что правит открытое окно: существующую категорию или новую. */
@@ -140,42 +140,51 @@ private sealed interface CategoryDialog {
 }
 
 private val SLUG_PATTERN = Regex("[a-z0-9_]{1,50}")
-private val VISIT_MINUTES = 5..1440
+private val CATEGORY_VISIT_MINUTES = 5..1440
 
 @Composable
-fun CategoriesScreen(onBack: () -> Unit, model: CategoriesViewModel = viewModel { CategoriesViewModel() }) {
+fun CategoriesScreen(
+    onBack: () -> Unit,
+    model: CategoriesViewModel = viewModel { CategoriesViewModel(AppGraph.instance.catalog) },
+) {
+    val state by model.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    MessageEffect(model.message, snackbar) { model.message = null }
+    MessageEffect(state.message, snackbar, model::messageShown)
     var dialog by remember { mutableStateOf<CategoryDialog?>(null) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Категории") },
+                title = { Text(stringResource(Res.string.moderator_panel_categories)) },
                 navigationIcon = { BackButton(onBack) },
                 actions = {
                     IconButton(onClick = { dialog = CategoryDialog.New }) {
-                        Icon(Icons.Default.Add, contentDescription = "Новая категория")
+                        Icon(Icons.Default.Add, contentDescription = stringResource(Res.string.category_new))
                     }
                 },
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        if (model.categories.isEmpty()) {
+        val categories = state.categories.value
+        if (categories.isNullOrEmpty()) {
             SkeletonOrProblem(
-                problem = categoriesProblem(model.loading, model.loadError, model::load),
+                problem = categoriesProblem(state.categories, model::load),
                 modifier = Modifier.padding(padding),
-                resetKey = model.attempt,
+                resetKey = state.categories.attempt,
             ) { FormSkeleton(fields = 6) }
             return@Scaffold
         }
         LazyColumn(Modifier.fillMaxSize().padding(padding)) {
-            items(model.categories, key = { it.id }) { category ->
+            items(categories, key = { it.id }) { category ->
                 ListItem(
                     headlineContent = { Text(category.name) },
                     supportingContent = {
-                        Text("${category.slug} · посещение ${formatDuration(category.defaultVisitMin)}")
+                        Text(
+                            stringResource(
+                                Res.string.category_summary, category.slug, formatDuration(category.defaultVisitMin),
+                            ),
+                        )
                     },
                     modifier = Modifier.clickable { dialog = CategoryDialog.Edit(category) },
                 )
@@ -184,7 +193,7 @@ fun CategoriesScreen(onBack: () -> Unit, model: CategoriesViewModel = viewModel 
         }
     }
 
-    when (val current = dialog) {
+    when (val open = dialog) {
         null -> Unit
         CategoryDialog.New -> CategoryEditDialog(
             category = null,
@@ -196,14 +205,14 @@ fun CategoriesScreen(onBack: () -> Unit, model: CategoriesViewModel = viewModel 
             onDelete = null,
         )
         is CategoryDialog.Edit -> CategoryEditDialog(
-            category = current.category,
+            category = open.category,
             onDismiss = { dialog = null },
             onSave = { _, name, minutes ->
-                model.update(current.category, name, minutes)
+                model.modify(open.category, name, minutes)
                 dialog = null
             },
             onDelete = {
-                model.delete(current.category)
+                model.delete(open.category)
                 dialog = null
             },
         )
@@ -220,18 +229,18 @@ private fun CategoryEditDialog(
     var slug by remember { mutableStateOf(category?.slug.orEmpty()) }
     var name by remember { mutableStateOf(category?.name.orEmpty()) }
     var minutes by remember { mutableStateOf(category?.defaultVisitMin?.toString() ?: "60") }
-    val visitMin = minutes.toIntOrNull()?.takeIf { it in VISIT_MINUTES }
+    val visitMin = minutes.toIntOrNull()?.takeIf { it in CATEGORY_VISIT_MINUTES }
     val valid = name.isNotBlank() && visitMin != null && (category != null || SLUG_PATTERN.matches(slug.trim()))
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (category == null) "Новая категория" else "Категория") },
+        title = { Text(stringResource(if (category == null) Res.string.category_new else Res.string.category_edit)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Название") },
+                    label = { Text(stringResource(Res.string.category_name)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -240,8 +249,8 @@ private fun CategoryEditDialog(
                     OutlinedTextField(
                         value = slug,
                         onValueChange = { slug = it },
-                        label = { Text("Код") },
-                        supportingText = { Text("Латинские буквы, цифры и «_». Потом не меняется") },
+                        label = { Text(stringResource(Res.string.category_code)) },
+                        supportingText = { Text(stringResource(Res.string.category_code_hint)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
@@ -249,24 +258,24 @@ private fun CategoryEditDialog(
                 OutlinedTextField(
                     value = minutes,
                     onValueChange = { minutes = it.filter(Char::isDigit).take(4) },
-                    label = { Text("Время на посещение, мин") },
-                    supportingText = { Text("Для мест, у которых своё время не задано") },
+                    label = { Text(stringResource(Res.string.category_visit)) },
+                    supportingText = { Text(stringResource(Res.string.category_visit_hint)) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (onDelete != null) {
                     TextButton(onClick = onDelete) {
-                        Text("Удалить категорию", color = MaterialTheme.colorScheme.error)
+                        Text(stringResource(Res.string.category_delete), color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = { onSave(slug, name, visitMin ?: return@TextButton) }, enabled = valid) {
-                Text("Сохранить")
+            TextButton(onClick = { visitMin?.let { onSave(slug, name, it) } }, enabled = valid) {
+                Text(stringResource(Res.string.action_save))
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.action_cancel)) } },
     )
 }

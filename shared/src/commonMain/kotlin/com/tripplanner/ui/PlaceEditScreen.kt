@@ -29,8 +29,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,21 +39,56 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.tripplanner.data.AppGraph
+import com.tripplanner.AppGraph
+import com.tripplanner.data.CatalogRepository
 import com.tripplanner.data.compressPhoto
-import com.tripplanner.data.userMessage
 import com.tripplanner.model.Category
 import com.tripplanner.model.GeoPoint
 import com.tripplanner.model.Place
 import com.tripplanner.model.PlaceDraft
+import com.tripplanner.res.Res
+import com.tripplanner.res.action_cancel
+import com.tripplanner.res.action_delete
+import com.tripplanner.res.action_save
+import com.tripplanner.res.category_name
+import com.tripplanner.res.category_visit
+import com.tripplanner.res.place_address
+import com.tripplanner.res.place_edit_category
+import com.tripplanner.res.place_edit_city
+import com.tripplanner.res.place_edit_delete
+import com.tripplanner.res.place_edit_delete_text
+import com.tripplanner.res.place_edit_delete_title
+import com.tripplanner.res.place_edit_description
+import com.tripplanner.res.place_edit_existing
+import com.tripplanner.res.place_edit_new
+import com.tripplanner.res.place_edit_photo
+import com.tripplanner.res.place_edit_photo_remove
+import com.tripplanner.res.place_edit_point
+import com.tripplanner.res.place_edit_point_hint
+import com.tripplanner.res.place_edit_popularity
+import com.tripplanner.res.place_edit_popularity_hint
+import com.tripplanner.res.place_edit_published
+import com.tripplanner.res.place_edit_published_hint
+import com.tripplanner.res.place_edit_visit_default
+import com.tripplanner.res.place_edit_visit_default_value
+import com.tripplanner.res.place_edit_wikipedia
+import com.tripplanner.res.place_failed
+import com.tripplanner.res.place_hours
+import com.tripplanner.res.place_phone
+import com.tripplanner.res.place_slow
+import com.tripplanner.res.place_website
+import com.tripplanner.ui.base.Load
+import com.tripplanner.ui.base.StateViewModel
+import com.tripplanner.ui.base.UiText
+import com.tripplanner.ui.base.ready
+import com.tripplanner.ui.base.toUiText
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.delete
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 
 /** Известность нового места: чуть ниже середины, пока о нём ничего не известно. */
 private const val NEW_PLACE_POPULARITY = 0.3f
@@ -72,199 +107,167 @@ private val VISIT_MINUTES = 5..1440
 private fun String.orNull(): String? = trim().ifEmpty { null }
 
 /**
- * Собирает то, что уйдёт на сервер. Время на посещение, равное типовому для категории,
- * своим не считается: иначе оно перестало бы следовать за категорией.
+ * То, что модератор вводит в форму места.
+ *
+ * @property point выбранная точка; у нового места её нет, пока карту не сдвинули
+ * @property visitMinutes своё время на посещение; пусто — типовое для категории
  */
-fun placeDraft(
-    name: String,
-    category: Category,
-    point: GeoPoint,
-    description: String,
-    address: String,
-    city: String,
-    openingHours: String,
-    website: String,
-    phone: String,
-    wikipediaUrl: String,
-    visitMinutes: String,
-    popularity: Float,
-    imageUrl: String?,
-    published: Boolean,
-): PlaceDraft = PlaceDraft(
-    name = name.trim(),
-    category = category.slug,
-    lat = point.lat,
-    lon = point.lon,
-    description = description.orNull(),
-    address = address.orNull(),
-    city = city.orNull(),
-    openingHours = openingHours.orNull(),
-    website = website.orNull(),
-    phone = phone.orNull(),
-    wikipediaUrl = wikipediaUrl.orNull(),
-    visitDurationMin = visitMinutes.toIntOrNull()?.takeIf { it != category.defaultVisitMin },
-    // Два знака достаточно; заодно ползунок не плодит значения вроде 0.30000001.
-    popularity = (popularity * 100).roundToInt() / 100.0,
-    imageUrl = imageUrl,
-    isPublished = published,
-)
+data class PlaceForm(
+    val name: String = "",
+    val category: Category? = null,
+    val point: GeoPoint? = null,
+    val description: String = "",
+    val address: String = "",
+    val city: String = "",
+    val openingHours: String = "",
+    val website: String = "",
+    val phone: String = "",
+    val wikipediaUrl: String = "",
+    val visitMinutes: String = "",
+    val popularity: Float = NEW_PLACE_POPULARITY,
+    val imageUrl: String? = null,
+    val published: Boolean = true,
+) {
+    val valid: Boolean
+        get() = name.isNotBlank() && category != null && point != null &&
+            (visitMinutes.isEmpty() || visitMinutes.toIntOrNull() in VISIT_MINUTES)
 
-class PlaceEditViewModel(private val placeId: String?) : ViewModel() {
-    private val graph = AppGraph.instance
+    /**
+     * То, что уйдёт на сервер; null — форма заполнена не до конца. Время на посещение,
+     * равное типовому для категории, своим не считается: иначе оно перестало бы следовать
+     * за категорией.
+     */
+    fun toDraft(): PlaceDraft? {
+        val category = category ?: return null
+        val point = point ?: return null
+        return PlaceDraft(
+            name = name.trim(),
+            category = category.slug,
+            lat = point.lat,
+            lon = point.lon,
+            description = description.orNull(),
+            address = address.orNull(),
+            city = city.orNull(),
+            openingHours = openingHours.orNull(),
+            website = website.orNull(),
+            phone = phone.orNull(),
+            wikipediaUrl = wikipediaUrl.orNull(),
+            visitDurationMin = visitMinutes.toIntOrNull()?.takeIf { it != category.defaultVisitMin },
+            // Два знака достаточно; заодно ползунок не плодит значения вроде 0.30000001.
+            popularity = (popularity * 100).roundToInt() / 100.0,
+            imageUrl = imageUrl,
+            isPublished = published,
+        )
+    }
 
-    var name by mutableStateOf("")
-    var description by mutableStateOf("")
-    var address by mutableStateOf("")
-    var city by mutableStateOf("")
-    var openingHours by mutableStateOf("")
-    var website by mutableStateOf("")
-    var phone by mutableStateOf("")
-    var wikipediaUrl by mutableStateOf("")
-    var visitMinutes by mutableStateOf("")
-    var popularity by mutableFloatStateOf(NEW_PLACE_POPULARITY)
-    var published by mutableStateOf(true)
-    var category by mutableStateOf<Category?>(null)
-    var imageUrl by mutableStateOf<String?>(null)
-        private set
+    companion object {
+        fun of(place: Place, categories: List<Category>): PlaceForm {
+            val category = categories.firstOrNull { it.slug == place.category }
+            return PlaceForm(
+                name = place.name,
+                category = category,
+                point = GeoPoint(place.lat, place.lon),
+                description = place.description.orEmpty(),
+                address = place.address.orEmpty(),
+                city = place.city.orEmpty(),
+                openingHours = place.openingHours.orEmpty(),
+                website = place.website.orEmpty(),
+                phone = place.phone.orEmpty(),
+                wikipediaUrl = place.wikipediaUrl.orEmpty(),
+                // Сервер отдаёт время на посещение уже с подстановкой типового. Совпало с
+                // типовым — считаем, что своего у места нет, и поле оставляем пустым.
+                visitMinutes = place.visitDurationMin.takeIf { it != category?.defaultVisitMin }?.toString().orEmpty(),
+                popularity = place.popularity.toFloat(),
+                imageUrl = place.imageUrl,
+                published = place.isPublished,
+            )
+        }
+    }
+}
 
-    var categories by mutableStateOf<List<Category>>(emptyList())
-        private set
+/** Что нужно, чтобы показать форму: категории на выбор и место, над которым открыть карту. */
+data class PlaceEditSetup(val categories: List<Category>, val mapStart: GeoPoint)
 
-    /** Где открыть карту выбора точки; null, пока форма загружается. */
-    var mapStart by mutableStateOf<GeoPoint?>(null)
-        private set
+/**
+ * @property uploading true, пока выбранная фотография сжимается и загружается на сервер
+ * @property finished место сохранено или удалено — экрану пора закрыться
+ */
+data class PlaceEditState(
+    val setup: Load<PlaceEditSetup> = Load(),
+    val form: PlaceForm = PlaceForm(),
+    val uploading: Boolean = false,
+    val saving: Boolean = false,
+    val finished: Boolean = false,
+    val message: UiText? = null,
+) {
+    val canSave: Boolean get() = setup.value != null && !saving && !uploading && form.valid
+}
 
-    /** Выбранная точка. У нового места её нет, пока карту не сдвинули. */
-    var point by mutableStateOf<GeoPoint?>(null)
-        private set
+/** placeId == null — новое место. */
+class PlaceEditViewModel(private val placeId: String?, private val catalog: CatalogRepository) :
+    StateViewModel<PlaceEditState>(PlaceEditState()) {
 
     val isNew: Boolean get() = placeId == null
-    val ready: Boolean get() = mapStart != null
-    var loadError by mutableStateOf<String?>(null)
-        private set
-
-    /** Номер попытки загрузки: при повторе скелетон и его таймер начинаются заново. */
-    var attempt by mutableStateOf(0)
-        private set
-
-    /** true, пока выбранная фотография сжимается и загружается на сервер. */
-    var uploading by mutableStateOf(false)
-        private set
-    var saving by mutableStateOf(false)
-        private set
-    var message by mutableStateOf<String?>(null)
-
-    private val visitValid: Boolean get() = visitMinutes.isEmpty() || visitMinutes.toIntOrNull() in VISIT_MINUTES
-    val canSave: Boolean
-        get() = ready && !saving && !uploading && name.isNotBlank() && category != null && point != null && visitValid
 
     init {
         load()
     }
 
     fun load() {
-        attempt++
-        loadError = null
-        viewModelScope.launch {
-            try {
-                categories = graph.catalog.categories()
-                if (placeId == null) {
-                    // Новое место: карта открывается над самым насыщенным городом каталога.
-                    val city = graph.catalog.cities().firstOrNull()
-                    mapStart = city?.let { GeoPoint(it.lat, it.lon) } ?: GeoPoint(0.0, 0.0)
-                } else {
-                    fill(graph.catalog.managedPlace(placeId))
-                }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                loadError = e.userMessage()
+        update { it.copy(setup = it.setup.retry()) }
+        launch(onError = { e -> update { it.copy(setup = it.setup.failed(e.toUiText())) } }) {
+            val categories = catalog.categories()
+            if (placeId == null) {
+                // Новое место: карта открывается над самым насыщенным городом каталога.
+                val city = catalog.cities().firstOrNull()
+                val start = city?.let { GeoPoint(it.lat, it.lon) } ?: GeoPoint(0.0, 0.0)
+                update { it.copy(setup = it.setup.ready(PlaceEditSetup(categories, start))) }
+            } else {
+                val form = PlaceForm.of(catalog.managedPlace(placeId), categories)
+                val start = form.point ?: GeoPoint(0.0, 0.0)
+                update { it.copy(setup = it.setup.ready(PlaceEditSetup(categories, start)), form = form) }
             }
         }
     }
 
-    private fun fill(place: Place) {
-        name = place.name
-        description = place.description.orEmpty()
-        address = place.address.orEmpty()
-        city = place.city.orEmpty()
-        openingHours = place.openingHours.orEmpty()
-        website = place.website.orEmpty()
-        phone = place.phone.orEmpty()
-        wikipediaUrl = place.wikipediaUrl.orEmpty()
-        popularity = place.popularity.toFloat()
-        published = place.isPublished
-        imageUrl = place.imageUrl
-        category = categories.firstOrNull { it.slug == place.category }
-        // Сервер отдаёт время на посещение уже с подстановкой типового. Совпало с типовым —
-        // считаем, что своего у места нет, и поле оставляем пустым.
-        visitMinutes = place.visitDurationMin.takeIf { it != category?.defaultVisitMin }?.toString().orEmpty()
-        point = GeoPoint(place.lat, place.lon)
-        mapStart = point
-    }
+    fun edit(change: PlaceForm.() -> PlaceForm) = update { it.copy(form = it.form.change()) }
 
     fun onMapMoved(center: GeoPoint) {
-        val from = point ?: mapStart ?: return
+        val from = current.form.point ?: current.setup.value?.mapStart ?: return
         if (abs(center.lat - from.lat) < POINT_EPSILON_DEG && abs(center.lon - from.lon) < POINT_EPSILON_DEG) return
-        point = center
+        edit { copy(point = center) }
     }
 
     /** Сжимает выбранный снимок и загружает на сервер; ссылка попадёт в место при сохранении. */
     fun setPhoto(file: PlatformFile, temporary: Boolean) {
-        viewModelScope.launch {
-            uploading = true
+        update { it.copy(uploading = true) }
+        launch(onError = { e -> update { it.copy(uploading = false, message = e.toUiText()) } }) {
             try {
-                imageUrl = graph.catalog.uploadImage(compressPhoto(file))
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                message = e.userMessage()
+                val url = catalog.uploadImage(compressPhoto(file))
+                update { it.copy(uploading = false, form = it.form.copy(imageUrl = url)) }
             } finally {
                 if (temporary) runCatching { file.delete(mustExist = false) }
-                uploading = false
             }
         }
     }
 
-    fun removePhoto() {
-        imageUrl = null
+    fun save() {
+        val draft = current.form.toDraft() ?: return
+        finish { catalog.savePlace(placeId, draft) }
     }
 
-    fun save(onDone: () -> Unit) {
-        val draft = placeDraft(
-            name = name,
-            category = category ?: return,
-            point = point ?: return,
-            description = description,
-            address = address,
-            city = city,
-            openingHours = openingHours,
-            website = website,
-            phone = phone,
-            wikipediaUrl = wikipediaUrl,
-            visitMinutes = visitMinutes,
-            popularity = popularity,
-            imageUrl = imageUrl,
-            published = published,
-        )
-        finish(onDone) { graph.catalog.savePlace(placeId, draft) }
-    }
-
-    fun delete(onDone: () -> Unit) {
+    fun delete() {
         val id = placeId ?: return
-        finish(onDone) { graph.catalog.deletePlace(id) }
+        finish { catalog.deletePlace(id) }
     }
 
-    private fun finish(onDone: () -> Unit, action: suspend () -> Unit) {
-        viewModelScope.launch {
-            saving = true
-            try {
-                action()
-                onDone()
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                message = e.userMessage()
-            } finally {
-                saving = false
-            }
+    fun messageShown() = update { it.copy(message = null) }
+
+    private fun finish(action: suspend () -> Unit) {
+        update { it.copy(saving = true) }
+        launch(onError = { e -> update { it.copy(saving = false, message = e.toUiText()) } }) {
+            action()
+            update { it.copy(saving = false, finished = true) }
         }
     }
 }
@@ -274,35 +277,37 @@ class PlaceEditViewModel(private val placeId: String?) : ViewModel() {
 fun PlaceEditScreen(
     placeId: String?,
     onBack: () -> Unit,
-    model: PlaceEditViewModel = viewModel(key = "place-edit-$placeId") { PlaceEditViewModel(placeId) },
+    model: PlaceEditViewModel = viewModel(key = "place-edit-$placeId") {
+        PlaceEditViewModel(placeId, AppGraph.instance.catalog)
+    },
 ) {
+    val state by model.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    MessageEffect(model.message, snackbar) { model.message = null }
+    MessageEffect(state.message, snackbar, model::messageShown)
     var confirmingDelete by remember { mutableStateOf(false) }
+    LaunchedEffect(state.finished) { if (state.finished) onBack() }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (model.isNew) "Новое место" else "Правка места") },
+                title = {
+                    Text(stringResource(if (model.isNew) Res.string.place_edit_new else Res.string.place_edit_existing))
+                },
                 navigationIcon = { BackButton(onBack) },
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
-        val mapStart = model.mapStart
-        if (mapStart == null) {
-            val error = model.loadError
+        val setup = state.setup.value
+        if (setup == null) {
             SkeletonOrProblem(
-                problem = if (error == null) {
-                    slowLoadingProblem("Место загружается слишком долго", model::load)
-                } else {
-                    Problem("Не удалось открыть место", error, "Повторить" to model::load)
-                },
+                problem = state.setup.problem(Res.string.place_slow, Res.string.place_failed, model::load),
                 modifier = Modifier.padding(padding),
-                resetKey = model.attempt,
+                resetKey = state.setup.attempt,
             ) { FormSkeleton(fields = 5) }
             return@Scaffold
         }
+        val form = state.form
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -312,56 +317,59 @@ fun PlaceEditScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Field("Название", model.name) { model.name = it }
+            Field(stringResource(Res.string.category_name), form.name) { model.edit { copy(name = it) } }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Категория", style = MaterialTheme.typography.titleMedium)
+            Section(stringResource(Res.string.place_edit_category)) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (category in model.categories) {
+                    for (category in setup.categories) {
                         FilterChip(
-                            selected = category == model.category,
-                            onClick = { model.category = category },
+                            selected = category == form.category,
+                            onClick = { model.edit { copy(category = category) } },
                             label = { Text(category.name) },
                         )
                     }
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Точка на карте", style = MaterialTheme.typography.titleMedium)
+            Section(stringResource(Res.string.place_edit_point)) {
                 PointPickerMap(
-                    start = mapStart,
+                    start = setup.mapStart,
                     zoom = if (model.isNew) NEW_POINT_ZOOM else EXISTING_POINT_ZOOM,
                     onMove = model::onMapMoved,
                     modifier = Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(12.dp)),
                 )
-                val point = model.point
-                Text(
-                    if (point == null) {
-                        "Двигайте карту, пока метка не встанет на место"
-                    } else {
-                        formatCoordinates(point)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Hint(form.point?.let(::formatCoordinates) ?: stringResource(Res.string.place_edit_point_hint))
             }
 
-            Field("Описание", model.description, minLines = 3) { model.description = it }
-            Field("Город", model.city) { model.city = it }
-            Field("Адрес", model.address) { model.address = it }
-            Field("Часы работы", model.openingHours) { model.openingHours = it }
-            Field("Сайт", model.website, KeyboardType.Uri) { model.website = it }
-            Field("Телефон", model.phone, KeyboardType.Phone) { model.phone = it }
-            Field("Статья в Википедии", model.wikipediaUrl, KeyboardType.Uri) { model.wikipediaUrl = it }
+            Field(stringResource(Res.string.place_edit_description), form.description, minLines = 3) {
+                model.edit { copy(description = it) }
+            }
+            Field(stringResource(Res.string.place_edit_city), form.city) { model.edit { copy(city = it) } }
+            Field(stringResource(Res.string.place_address), form.address) { model.edit { copy(address = it) } }
+            Field(stringResource(Res.string.place_hours), form.openingHours) { model.edit { copy(openingHours = it) } }
+            Field(stringResource(Res.string.place_website), form.website, KeyboardType.Uri) {
+                model.edit { copy(website = it) }
+            }
+            Field(stringResource(Res.string.place_phone), form.phone, KeyboardType.Phone) {
+                model.edit { copy(phone = it) }
+            }
+            Field(stringResource(Res.string.place_edit_wikipedia), form.wikipediaUrl, KeyboardType.Uri) {
+                model.edit { copy(wikipediaUrl = it) }
+            }
 
             OutlinedTextField(
-                value = model.visitMinutes,
-                onValueChange = { model.visitMinutes = it.filter(Char::isDigit).take(4) },
-                label = { Text("Время на посещение, мин") },
+                value = form.visitMinutes,
+                onValueChange = { value -> model.edit { copy(visitMinutes = value.filter(Char::isDigit).take(4)) } },
+                label = { Text(stringResource(Res.string.category_visit)) },
                 supportingText = {
-                    val typical = model.category?.defaultVisitMin
-                    Text(if (typical == null) "Пусто — как у категории" else "Пусто — как у категории: $typical мин")
+                    val typical = form.category?.defaultVisitMin
+                    Text(
+                        if (typical == null) {
+                            stringResource(Res.string.place_edit_visit_default)
+                        } else {
+                            stringResource(Res.string.place_edit_visit_default_value, typical)
+                        },
+                    )
                 },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
@@ -369,57 +377,53 @@ fun PlaceEditScreen(
             )
 
             Column {
-                Text("Известность: ${(model.popularity * 100).roundToInt()} %", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Чем выше, тем раньше место в каталоге и тем охотнее оно попадает в подобранный маршрут",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    stringResource(Res.string.place_edit_popularity, (form.popularity * 100).roundToInt()),
+                    style = MaterialTheme.typography.titleMedium,
                 )
-                Slider(value = model.popularity, onValueChange = { model.popularity = it })
+                Hint(stringResource(Res.string.place_edit_popularity_hint))
+                Slider(value = form.popularity, onValueChange = { model.edit { copy(popularity = it) } })
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Фотография", style = MaterialTheme.typography.titleMedium)
-                model.imageUrl?.let { url ->
+            Section(stringResource(Res.string.place_edit_photo)) {
+                form.imageUrl?.let { url ->
                     NetworkImage(
-                        url = resolveImageUrl(url),
+                        url = LocalImageUrls.current.full(url),
                         contentDescription = null,
                         modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(12.dp)),
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    PhotoButtons(enabled = !model.uploading) { files, fromCamera ->
+                    PhotoButtons(enabled = !state.uploading) { files, fromCamera ->
                         files.firstOrNull()?.let { model.setPhoto(it, temporary = fromCamera) }
                     }
                     when {
-                        model.uploading -> Skeleton { Bone(Modifier.size(width = 120.dp, height = 14.dp)) }
-                        model.imageUrl != null -> TextButton(onClick = model::removePhoto) { Text("Убрать") }
+                        state.uploading -> Skeleton { Bone(Modifier.size(width = 120.dp, height = 14.dp)) }
+                        form.imageUrl != null -> TextButton(onClick = { model.edit { copy(imageUrl = null) } }) {
+                            Text(stringResource(Res.string.place_edit_photo_remove))
+                        }
                     }
                 }
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Показывать в каталоге", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Скрытое место видят только модераторы",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Text(stringResource(Res.string.place_edit_published), style = MaterialTheme.typography.titleMedium)
+                    Hint(stringResource(Res.string.place_edit_published_hint))
                 }
-                Switch(checked = model.published, onCheckedChange = { model.published = it })
+                Switch(checked = form.published, onCheckedChange = { model.edit { copy(published = it) } })
             }
 
-            Button(onClick = { model.save(onBack) }, enabled = model.canSave, modifier = Modifier.fillMaxWidth()) {
-                Text("Сохранить")
+            Button(onClick = model::save, enabled = state.canSave, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(Res.string.action_save))
             }
             if (!model.isNew) {
                 OutlinedButton(
                     onClick = { confirmingDelete = true },
-                    enabled = !model.saving,
+                    enabled = !state.saving,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Удалить место", color = MaterialTheme.colorScheme.error)
+                    Text(stringResource(Res.string.place_edit_delete), color = MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -428,15 +432,17 @@ fun PlaceEditScreen(
     if (confirmingDelete) {
         AlertDialog(
             onDismissRequest = { confirmingDelete = false },
-            title = { Text("Удалить место?") },
-            text = { Text("Место пропадёт из каталога у всех. В поездках, где оно стоит, останется пункт без места.") },
+            title = { Text(stringResource(Res.string.place_edit_delete_title)) },
+            text = { Text(stringResource(Res.string.place_edit_delete_text)) },
             confirmButton = {
                 TextButton(onClick = {
                     confirmingDelete = false
-                    model.delete(onBack)
-                }) { Text("Удалить") }
+                    model.delete()
+                }) { Text(stringResource(Res.string.action_delete)) }
             },
-            dismissButton = { TextButton(onClick = { confirmingDelete = false }) { Text("Отмена") } },
+            dismissButton = {
+                TextButton(onClick = { confirmingDelete = false }) { Text(stringResource(Res.string.action_cancel)) }
+            },
         )
     }
 }

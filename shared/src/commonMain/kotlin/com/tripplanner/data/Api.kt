@@ -29,9 +29,11 @@ import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.call.body
+import io.ktor.client.plugins.HttpSend
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.UserAgent
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
+import io.ktor.client.plugins.plugin
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.bearerAuth
 import io.ktor.client.request.forms.MultiPartFormDataContent
@@ -58,10 +60,10 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 
 /** Сервер ответил ошибкой: [status] — код HTTP, сообщение — текст от сервера. */
-class ApiException(val status: Int, message: String) : Exception(message)
+class ApiException(val status: Int, val detail: String?) : Exception(detail ?: "HTTP $status")
 
 /** До сервера не удалось достучаться: нет сети, неверный адрес, таймаут. */
-class NetworkException(cause: Throwable) : Exception("Нет соединения с сервером", cause)
+class NetworkException(cause: Throwable) : Exception("no connection", cause)
 
 /** Клиент API сервера. Сам подставляет токен и обновляет его, когда тот истёк. */
 class Api(private val session: SessionStore, private val http: HttpClient = createHttpClient()) {
@@ -76,6 +78,11 @@ class Api(private val session: SessionStore, private val http: HttpClient = crea
         call(HttpMethod.Post, "/auth/register", auth = false) {
             json(RegisterRequest(email, password, displayName))
         }
+
+    /** Завершает вход на сервере: после этого токен обновления больше ничего не даёт. */
+    suspend fun logout(refreshToken: String) {
+        call<Unit>(HttpMethod.Post, "/auth/logout", auth = false) { json(RefreshRequest(refreshToken)) }
+    }
 
     suspend fun me(): User = call(HttpMethod.Get, "/users/me")
 
@@ -207,10 +214,11 @@ class Api(private val session: SessionStore, private val http: HttpClient = crea
         if (auth && response.status == HttpStatusCode.Unauthorized) {
             // Обновить сессию не удалось — возвращаем пользователя на экран входа.
             session.clear()
-            throw ApiException(401, "Сессия истекла, войдите снова")
+            // Без текста от сервера: экран сам скажет, что нужно войти заново.
+            throw ApiException(HttpStatusCode.Unauthorized.value, detail = null)
         }
         if (!response.status.isSuccess()) {
-            throw ApiException(response.status.value, errorMessage(response))
+            throw ApiException(response.status.value, errorDetail(response))
         }
         return response.body()
     }
@@ -235,8 +243,9 @@ class Api(private val session: SessionStore, private val http: HttpClient = crea
     /**
      * Обновляет пару токенов. Несколько запросов могут получить 401 одновременно —
      * обновление выполняет первый, остальные дожидаются и используют его результат.
+     * Нужен и загрузчику картинок: изображения с сервера отдаются только по токену.
      */
-    private suspend fun refreshTokens(): Boolean {
+    suspend fun refreshTokens(): Boolean {
         val staleToken = session.accessToken
         return refreshMutex.withLock {
             if (session.accessToken != null && session.accessToken != staleToken) return@withLock true
@@ -250,16 +259,16 @@ class Api(private val session: SessionStore, private val http: HttpClient = crea
         }
     }
 
-    private suspend fun errorMessage(response: HttpResponse): String {
-        val fallback = "Ошибка сервера (${response.status.value})"
-        val text = runCatching { response.bodyAsText() }.getOrNull() ?: return fallback
+    /** Текст ошибки из ответа сервера либо null, если сервер его не прислал. */
+    private suspend fun errorDetail(response: HttpResponse): String? {
+        val text = runCatching { response.bodyAsText() }.getOrNull() ?: return null
         val detail = runCatching { AppJson.parseToJsonElement(text).jsonObject["detail"] }.getOrNull()
         return when (detail) {
             // FastAPI отдаёт либо строку, либо список ошибок валидации с полем msg.
             is JsonPrimitive -> detail.content
             is JsonArray -> ((detail.firstOrNull() as? JsonObject)?.get("msg") as? JsonPrimitive)?.content
             else -> null
-        } ?: fallback
+        }
     }
 
     private inline fun <reified B> HttpRequestBuilder.json(body: B) {
@@ -290,8 +299,26 @@ fun createHttpClient(engine: HttpClientEngine? = null): HttpClient {
     return if (engine != null) HttpClient(engine, configure) else HttpClient(configure)
 }
 
-/** Понятный пользователю текст ошибки для показа на экране. */
-fun Throwable.userMessage(): String = when (this) {
-    is ApiException, is NetworkException, is PushUnavailableException -> message ?: "Ошибка"
-    else -> "Что-то пошло не так"
+/**
+ * HTTP-клиент для загрузки картинок. Изображения, загруженные на сервер приложения,
+ * отдаются только вошедшему пользователю, поэтому запросам к нему добавляется токен
+ * доступа, а на отказ 401 токен один раз обновляется. Чужим серверам (Викисклад)
+ * токен не уходит.
+ */
+fun createImageHttpClient(session: SessionStore, api: Api, engine: HttpClientEngine? = null): HttpClient {
+    val client = createHttpClient(engine)
+    client.plugin(HttpSend).intercept { request ->
+        if (!request.url.buildString().startsWith(session.serverUrl + "/")) {
+            return@intercept execute(request)
+        }
+        session.accessToken?.let { request.bearerAuth(it) }
+        val call = execute(request)
+        if (call.response.status != HttpStatusCode.Unauthorized || !api.refreshTokens()) {
+            return@intercept call
+        }
+        request.headers.remove(HttpHeaders.Authorization)
+        session.accessToken?.let { request.bearerAuth(it) }
+        execute(request)
+    }
+    return client
 }

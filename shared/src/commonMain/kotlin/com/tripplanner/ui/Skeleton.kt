@@ -45,6 +45,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.tripplanner.res.Res
+import com.tripplanner.res.action_retry
+import com.tripplanner.res.loading
+import com.tripplanner.res.problem_check_connection
+import com.tripplanner.ui.base.Load
+import com.tripplanner.ui.base.UiText
+import com.tripplanner.ui.base.resolve
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.stringResource
 import kotlinx.coroutines.delay
 
 /**
@@ -74,7 +83,8 @@ fun Skeleton(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalShimmerPhase provides phase) {
         // Заготовки не несут смысла для экранного диктора: вместо десятка серых блоков
         // он произносит одно слово.
-        Box(modifier.clearAndSetSemantics { contentDescription = "Загрузка" }) {
+        val label = stringResource(Res.string.loading)
+        Box(modifier.clearAndSetSemantics { contentDescription = label }) {
             content()
         }
     }
@@ -139,9 +149,25 @@ fun ProblemView(problem: Problem, modifier: Modifier = Modifier) {
     }
 }
 
-/** Типовая проблема: загрузка идёт дольше, чем ждёт скелетон. */
-fun slowLoadingProblem(title: String, onRetry: () -> Unit) =
-    Problem(title, "Проверьте соединение с интернетом", "Повторить" to onRetry)
+/**
+ * Почему содержимого нет: загрузка не удалась либо идёт дольше, чем ждёт скелетон.
+ *
+ * @param slow заголовок для затянувшейся загрузки
+ * @param failed заголовок для сбоя; подробности берутся из самой ошибки
+ */
+@Composable
+fun Load<*>.problem(slow: StringResource, failed: StringResource, onRetry: () -> Unit): Problem =
+    loadProblem(error, slow, failed, onRetry)
+
+@Composable
+fun loadProblem(error: UiText?, slow: StringResource, failed: StringResource, onRetry: () -> Unit): Problem {
+    val retry = stringResource(Res.string.action_retry) to onRetry
+    return if (error != null) {
+        Problem(stringResource(failed), error.resolve(), retry)
+    } else {
+        Problem(stringResource(slow), stringResource(Res.string.problem_check_connection), retry)
+    }
+}
 
 /** Один серый блок скелетона. Размер задаётся модификатором. */
 @Composable

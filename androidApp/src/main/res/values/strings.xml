@@ -1,3 +1,6 @@
 <resources>
     <string name="app_name">Планировщик поездок</string>
+    <!-- Канал уведомлений: название и пояснение видны в настройках телефона. -->
+    <string name="reminders_channel_name">Напоминания о поездке</string>
+    <string name="reminders_channel_description">Перед началом пунктов расписания</string>
 </resources>

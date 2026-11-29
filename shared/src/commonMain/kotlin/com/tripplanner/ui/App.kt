@@ -6,8 +6,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.compose.NavHost
@@ -17,8 +19,8 @@ import androidx.navigation.toRoute
 import coil3.ImageLoader
 import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.ktor3.KtorNetworkFetcherFactory
-import com.tripplanner.data.AppGraph
-import com.tripplanner.data.createHttpClient
+import com.tripplanner.AppGraph
+import com.tripplanner.data.createImageHttpClient
 import kotlinx.serialization.Serializable
 
 // Маршруты навигации. Аргументы экранов — поля классов.
@@ -108,23 +110,27 @@ private val DarkColors = darkColorScheme(
     surfaceContainerHighest = Color(0xFF303634),
 )
 
-private val imageHttpClient by lazy { createHttpClient() }
+private val imageHttpClient by lazy {
+    AppGraph.instance.let { graph -> createImageHttpClient(graph.session, graph.api) }
+}
 
 @Composable
 fun App() {
     val graph = AppGraph.instance
-    // Картинки загружаются тем же HTTP-клиентом, что и остальные запросы приложения.
+    // Картинки загружаются HTTP-клиентом приложения: к своему серверу он ходит с токеном.
     setSingletonImageLoaderFactory { context ->
         ImageLoader.Builder(context)
             .components { add(KtorNetworkFetcherFactory(httpClient = { imageHttpClient })) }
             .build()
     }
+    val imageUrls = remember(graph) { ImageUrls(graph.session, graph.photos) }
     MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
         Surface {
             val user by graph.session.user.collectAsStateWithLifecycle()
+            val mapStyle by graph.mapPreferences.style.collectAsStateWithLifecycle()
             if (user == null) {
                 AuthScreen()
-            } else {
+            } else CompositionLocalProvider(LocalImageUrls provides imageUrls, LocalMapStyle provides mapStyle) {
                 // При каждом входе в приложение подтягиваем изменения с других устройств
                 // и профиль: роль могли выдать, пока приложение было закрыто.
                 LaunchedEffect(user?.id) {

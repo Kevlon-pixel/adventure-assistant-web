@@ -28,74 +28,86 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.tripplanner.data.AppGraph
+import com.tripplanner.AppGraph
+import com.tripplanner.data.AuthRepository
+import com.tripplanner.data.SessionStore
 import com.tripplanner.data.serverTitle
-import com.tripplanner.data.userMessage
-import kotlinx.coroutines.launch
+import com.tripplanner.res.Res
+import com.tripplanner.res.app_name
+import com.tripplanner.res.auth_create_account
+import com.tripplanner.res.auth_email
+import com.tripplanner.res.auth_have_account
+import com.tripplanner.res.auth_login
+import com.tripplanner.res.auth_name
+import com.tripplanner.res.auth_password
+import com.tripplanner.res.auth_password_hint
+import com.tripplanner.res.auth_register
+import com.tripplanner.res.auth_server
+import com.tripplanner.res.auth_server_address
+import com.tripplanner.res.auth_server_hint
+import com.tripplanner.res.auth_subtitle_login
+import com.tripplanner.res.auth_subtitle_register
+import com.tripplanner.ui.base.StateViewModel
+import com.tripplanner.ui.base.UiText
+import com.tripplanner.ui.base.resolve
+import com.tripplanner.ui.base.toUiText
+import org.jetbrains.compose.resources.stringResource
 
-class AuthViewModel : ViewModel() {
-    private val graph = AppGraph.instance
-
-    var registering by mutableStateOf(false)
-    var email by mutableStateOf("")
-    var password by mutableStateOf("")
-    var displayName by mutableStateOf("")
-    var serverUrl by mutableStateOf(graph.session.serverUrl)
-    var showServer by mutableStateOf(false)
-    var loading by mutableStateOf(false)
-        private set
-    var error by mutableStateOf<String?>(null)
-        private set
-
+data class AuthState(
+    val registering: Boolean = false,
+    val email: String = "",
+    val password: String = "",
+    val displayName: String = "",
+    val serverUrl: String,
+    /** Поле адреса сервера раскрыто для ручного ввода. */
+    val editingServer: Boolean = false,
+    val loading: Boolean = false,
+    val error: UiText? = null,
+) {
     val canSubmit: Boolean
         get() = !loading && email.isNotBlank() && password.length >= MIN_PASSWORD &&
             (!registering || displayName.isNotBlank())
-
-    /**
-     * Экран входа показан заново — после выхода из аккаунта или смены сервера. Модель экрана
-     * живёт дольше него самого, поэтому прежние почта, пароль и адрес сервера убираются:
-     * адрес за это время мог смениться, а чужой пароль в полях оставаться не должен.
-     */
-    fun onShown() {
-        registering = false
-        email = ""
-        password = ""
-        displayName = ""
-        error = null
-        showServer = false
-        serverUrl = graph.session.serverUrl
-    }
-
-    fun submit() {
-        if (!canSubmit) return
-        loading = true
-        error = null
-        graph.session.serverUrl = serverUrl
-        viewModelScope.launch {
-            try {
-                if (registering) {
-                    graph.auth.register(email, password, displayName)
-                } else {
-                    graph.auth.login(email, password)
-                }
-            } catch (e: Exception) {
-                error = e.userMessage()
-            } finally {
-                loading = false
-            }
-        }
-    }
 
     companion object {
         const val MIN_PASSWORD = 8
     }
 }
 
+class AuthViewModel(private val auth: AuthRepository, private val session: SessionStore) :
+    StateViewModel<AuthState>(AuthState(serverUrl = session.serverUrl)) {
+
+    /**
+     * Экран входа показан заново — после выхода из аккаунта или смены сервера. Модель экрана
+     * живёт дольше него самого, поэтому прежние почта, пароль и адрес сервера убираются:
+     * адрес за это время мог смениться, а чужой пароль в полях оставаться не должен.
+     */
+    fun onShown() = update { AuthState(serverUrl = session.serverUrl) }
+
+    fun edit(change: AuthState.() -> AuthState) = update { it.change() }
+
+    fun submit() {
+        val form = current
+        if (!form.canSubmit) return
+        update { it.copy(loading = true, error = null) }
+        session.serverUrl = form.serverUrl
+        launch(onError = { e -> update { it.copy(loading = false, error = e.toUiText()) } }) {
+            if (form.registering) {
+                auth.register(form.email, form.password, form.displayName)
+            } else {
+                auth.login(form.email, form.password)
+            }
+            update { it.copy(loading = false) }
+        }
+    }
+}
+
 @Composable
-fun AuthScreen(model: AuthViewModel = viewModel { AuthViewModel() }) {
+fun AuthScreen(
+    model: AuthViewModel = viewModel { with(AppGraph.instance) { AuthViewModel(auth, session) } },
+) {
+    val state by model.state.collectAsStateWithLifecycle()
     // Признак переживает поворот экрана, но не уход с экрана входа: при повороте уже
     // введённое не сбрасывается, а после выхода из аккаунта форма начинается заново.
     var shown by rememberSaveable { mutableStateOf(false) }
@@ -114,36 +126,38 @@ fun AuthScreen(model: AuthViewModel = viewModel { AuthViewModel() }) {
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
     ) {
-        Text("Планировщик поездок", style = MaterialTheme.typography.headlineMedium)
+        Text(stringResource(Res.string.app_name), style = MaterialTheme.typography.headlineMedium)
         Text(
-            if (model.registering) "Создайте аккаунт, чтобы планы хранились на сервере" else "Войдите в аккаунт",
+            stringResource(
+                if (state.registering) Res.string.auth_subtitle_register else Res.string.auth_subtitle_login,
+            ),
             style = MaterialTheme.typography.bodyLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        if (model.registering) {
+        if (state.registering) {
             OutlinedTextField(
-                value = model.displayName,
-                onValueChange = { model.displayName = it },
-                label = { Text("Имя") },
+                value = state.displayName,
+                onValueChange = { model.edit { copy(displayName = it) } },
+                label = { Text(stringResource(Res.string.auth_name)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
         OutlinedTextField(
-            value = model.email,
-            onValueChange = { model.email = it },
-            label = { Text("Электронная почта") },
+            value = state.email,
+            onValueChange = { model.edit { copy(email = it) } },
+            label = { Text(stringResource(Res.string.auth_email)) },
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
             modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
-            value = model.password,
-            onValueChange = { model.password = it },
-            label = { Text("Пароль") },
-            supportingText = if (model.registering) {
-                { Text("Не короче ${AuthViewModel.MIN_PASSWORD} символов") }
+            value = state.password,
+            onValueChange = { model.edit { copy(password = it) } },
+            label = { Text(stringResource(Res.string.auth_password)) },
+            supportingText = if (state.registering) {
+                { Text(stringResource(Res.string.auth_password_hint, AuthState.MIN_PASSWORD)) }
             } else {
                 null
             },
@@ -153,34 +167,41 @@ fun AuthScreen(model: AuthViewModel = viewModel { AuthViewModel() }) {
             modifier = Modifier.fillMaxWidth(),
         )
 
-        if (model.showServer) {
+        if (state.editingServer) {
             OutlinedTextField(
-                value = model.serverUrl,
-                onValueChange = { model.serverUrl = it },
-                label = { Text("Адрес сервера") },
-                supportingText = { Text("Например, http://192.168.1.10:8000") },
+                value = state.serverUrl,
+                onValueChange = { model.edit { copy(serverUrl = it) } },
+                label = { Text(stringResource(Res.string.auth_server_address)) },
+                supportingText = { Text(stringResource(Res.string.auth_server_hint)) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
 
-        model.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        state.error?.let { Text(it.resolve(), color = MaterialTheme.colorScheme.error) }
 
-        Button(onClick = model::submit, enabled = model.canSubmit, modifier = Modifier.fillMaxWidth()) {
-            if (model.loading) {
+        Button(onClick = model::submit, enabled = state.canSubmit, modifier = Modifier.fillMaxWidth()) {
+            if (state.loading) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             } else {
-                Text(if (model.registering) "Зарегистрироваться" else "Войти")
+                Text(stringResource(if (state.registering) Res.string.auth_register else Res.string.auth_login))
             }
         }
-        TextButton(onClick = { model.registering = !model.registering }, modifier = Modifier.fillMaxWidth()) {
-            Text(if (model.registering) "У меня уже есть аккаунт" else "Создать аккаунт")
+        TextButton(
+            onClick = { model.edit { copy(registering = !registering) } },
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(
+                stringResource(
+                    if (state.registering) Res.string.auth_have_account else Res.string.auth_create_account,
+                ),
+            )
         }
-        if (!model.showServer) {
-            TextButton(onClick = { model.showServer = true }, modifier = Modifier.fillMaxWidth()) {
+        if (!state.editingServer) {
+            TextButton(onClick = { model.edit { copy(editingServer = true) } }, modifier = Modifier.fillMaxWidth()) {
                 // Виден сервер, на который пойдёт вход: после смены окружения это важно.
-                Text("Сервер: ${serverTitle(model.serverUrl)}")
+                Text(stringResource(Res.string.auth_server, serverTitle(state.serverUrl)))
             }
         }
     }

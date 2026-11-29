@@ -20,52 +20,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import com.tripplanner.res.Res
+import com.tripplanner.res.photo
+import com.tripplanner.res.photo_from_gallery
+import com.tripplanner.res.photo_remove
+import com.tripplanner.res.photo_take
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.FileKitMode
 import io.github.vinceglb.filekit.dialogs.FileKitType
 import io.github.vinceglb.filekit.dialogs.compose.rememberCameraPickerLauncher
 import io.github.vinceglb.filekit.dialogs.compose.rememberFilePickerLauncher
-
-// В базовом наборе значков Material нет значков фотографии, камеры и загрузки, а подключать
-// ради трёх значков расширенный набор на тысячи картинок незачем — они заданы контурами здесь.
-// Контуры — из открытого набора Material Icons.
-
-private fun vectorIcon(name: String, vararg paths: String): ImageVector =
-    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
-        for (path in paths) {
-            addPath(PathParser().parsePathString(path).toNodes(), fill = SolidColor(Color.Black))
-        }
-    }.build()
-
-val PhotoIcon: ImageVector by lazy {
-    vectorIcon(
-        "Photo",
-        "M21,19V5c0,-1.1 -0.9,-2 -2,-2H5c-1.1,0 -2,0.9 -2,2v14c0,1.1 0.9,2 2,2h14c1.1,0 2,-0.9 2,-2z" +
-            "M8.5,13.5l2.5,3.01L14.5,12l4.5,6H5l3.5,-4.5z",
-    )
-}
-
-val CameraIcon: ImageVector by lazy {
-    vectorIcon(
-        "Camera",
-        "M12,12m-3.2,0a3.2,3.2 0,1 1,6.4 0a3.2,3.2 0,1 1,-6.4 0",
-        "M9,2L7.17,4H4c-1.1,0 -2,0.9 -2,2v12c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V6c0,-1.1 -0.9,-2 -2,-2h-3.17L15,2H9z" +
-            "M12,17c-2.76,0 -5,-2.24 -5,-5s2.24,-5 5,-5 5,2.24 5,5 -2.24,5 -5,5z",
-    )
-}
-
-val DownloadIcon: ImageVector by lazy {
-    vectorIcon("Download", "M5,20h14v-2H5V20zM19,9h-4V3H9v6H5l7,7L19,9z")
-}
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Две кнопки добавления фотографий: из галереи и с камеры.
@@ -86,10 +57,10 @@ fun PhotoButtons(enabled: Boolean, onPicked: (files: List<PlatformFile>, fromCam
         if (photo != null) onPicked(listOf(photo), true)
     }
     IconButton(onClick = { gallery.launch() }, enabled = enabled) {
-        Icon(PhotoIcon, contentDescription = "Добавить фото из галереи")
+        Icon(PhotoIcon, contentDescription = stringResource(Res.string.photo_from_gallery))
     }
     IconButton(onClick = { camera.launch() }, enabled = enabled) {
-        Icon(CameraIcon, contentDescription = "Сделать снимок")
+        Icon(CameraIcon, contentDescription = stringResource(Res.string.photo_take))
     }
 }
 
@@ -114,8 +85,8 @@ fun PhotoStrip(
         items(photos, key = { it }) { photo ->
             Box(Modifier.size(size)) {
                 NetworkImage(
-                    url = resolveImageUrl(photo),
-                    contentDescription = "Фотография",
+                    url = LocalImageUrls.current.full(photo),
+                    contentDescription = stringResource(Res.string.photo),
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(shape)
@@ -134,7 +105,7 @@ fun PhotoStrip(
                     ) {
                         Icon(
                             Icons.Default.Close,
-                            contentDescription = "Убрать фото",
+                            contentDescription = stringResource(Res.string.photo_remove),
                             tint = Color.White,
                             modifier = Modifier.size(16.dp),
                         )
@@ -159,8 +130,8 @@ fun PhotoViewer(photo: String, onDismiss: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             AsyncImage(
-                model = resolveImageUrl(photo),
-                contentDescription = "Фотография",
+                model = LocalImageUrls.current.full(photo),
+                contentDescription = stringResource(Res.string.photo),
                 contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )

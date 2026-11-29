@@ -2,7 +2,7 @@ package com.tripplanner
 
 import android.app.Application
 import com.tripplanner.data.AndroidContext
-import com.tripplanner.data.AppGraph
+import com.tripplanner.AppGraph
 
 class PlannerApp : Application() {
     override fun onCreate() {

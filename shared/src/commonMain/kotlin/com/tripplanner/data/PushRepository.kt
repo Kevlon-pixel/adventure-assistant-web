@@ -91,4 +91,4 @@ class PushRepository(
 }
 
 /** Служба уведомлений не выдала токен: нет сервисов Google, нет сети при первом запуске и т. п. */
-class PushUnavailableException : Exception("Не удалось подключить уведомления на этом устройстве")
+class PushUnavailableException : Exception("push token unavailable")

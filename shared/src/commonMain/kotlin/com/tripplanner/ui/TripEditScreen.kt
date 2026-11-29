@@ -22,62 +22,95 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.tripplanner.data.AppGraph
+import com.tripplanner.AppGraph
+import com.tripplanner.data.TripRepository
+import com.tripplanner.res.Res
+import com.tripplanner.res.action_cancel
+import com.tripplanner.res.action_done
+import com.tripplanner.res.action_save
+import com.tripplanner.res.trip_edit_dates
+import com.tripplanner.res.trip_edit_description
+import com.tripplanner.res.trip_edit_existing
+import com.tripplanner.res.trip_edit_new
+import com.tripplanner.res.trip_edit_read_failed
+import com.tripplanner.res.trip_edit_read_failed_hint
+import com.tripplanner.res.trip_edit_title
+import com.tripplanner.ui.base.StateViewModel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.plus
+import org.jetbrains.compose.resources.stringResource
 
-class TripEditViewModel(private val tripId: String?) : ViewModel() {
-    private val graph = AppGraph.instance
-
-    var title by mutableStateOf("")
-    var description by mutableStateOf("")
-    var startDate by mutableStateOf(today())
-        private set
-    var endDate by mutableStateOf(today().plus(2, DateTimeUnit.DAY))
-        private set
-
-    /** false, пока существующая поездка читается из базы. */
-    var ready by mutableStateOf(tripId == null)
-        private set
-
+/**
+ * @property ready false, пока существующая поездка читается из базы
+ * @property savedTripId поездка сохранена — экрану пора закрыться
+ */
+data class TripEditState(
+    val title: String = "",
+    val description: String = "",
+    val startDate: LocalDate,
+    val endDate: LocalDate,
+    val ready: Boolean,
+    val savedTripId: String? = null,
+) {
     val canSave: Boolean get() = ready && title.isNotBlank()
+}
 
+/** tripId == null — новая поездка. */
+class TripEditViewModel(
+    private val tripId: String?,
+    private val trips: TripRepository,
+    start: LocalDate = today(),
+) : StateViewModel<TripEditState>(
+    TripEditState(startDate = start, endDate = start.plus(DEFAULT_LENGTH_DAYS - 1, DateTimeUnit.DAY), ready = tripId == null),
+) {
     init {
         if (tripId != null) {
             viewModelScope.launch {
-                graph.trips.observeTrip(tripId).first()?.let { trip ->
-                    title = trip.title
-                    description = trip.description.orEmpty()
-                    startDate = parseDate(trip.startDate)
-                    endDate = parseDate(trip.endDate)
+                val trip = trips.observeTrip(tripId).first()
+                update {
+                    if (trip == null) {
+                        it.copy(ready = true)
+                    } else {
+                        it.copy(
+                            title = trip.title,
+                            description = trip.description.orEmpty(),
+                            startDate = trip.startDate,
+                            endDate = trip.endDate,
+                            ready = true,
+                        )
+                    }
                 }
-                ready = true
             }
         }
     }
 
-    fun setDates(start: LocalDate, end: LocalDate) {
-        startDate = start
-        endDate = end
+    fun edit(change: TripEditState.() -> TripEditState) = update { it.change() }
+
+    fun save() {
+        val form = current
+        if (!form.canSave) return
+        viewModelScope.launch {
+            val id = trips.saveTrip(tripId, form.title, form.description, form.startDate, form.endDate)
+            update { it.copy(savedTripId = id) }
+        }
     }
 
-    fun save(onSaved: (String) -> Unit) {
-        if (!canSave) return
-        viewModelScope.launch {
-            onSaved(graph.trips.saveTrip(tripId, title, description, startDate, endDate))
-        }
+    private companion object {
+        /** Новая поездка по умолчанию — на три дня, начиная с сегодняшнего. */
+        const val DEFAULT_LENGTH_DAYS = 3
     }
 }
 
@@ -86,21 +119,28 @@ fun TripEditScreen(
     tripId: String?,
     onBack: () -> Unit,
     onSaved: (String) -> Unit,
-    model: TripEditViewModel = viewModel { TripEditViewModel(tripId) },
+    model: TripEditViewModel = viewModel { TripEditViewModel(tripId, AppGraph.instance.trips) },
 ) {
+    val state by model.state.collectAsStateWithLifecycle()
     var pickingDates by remember { mutableStateOf(false) }
+    LaunchedEffect(state.savedTripId) { state.savedTripId?.let(onSaved) }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (tripId == null) "Новая поездка" else "Редактирование") },
+                title = {
+                    Text(stringResource(if (tripId == null) Res.string.trip_edit_new else Res.string.trip_edit_existing))
+                },
                 navigationIcon = { BackButton(onBack) },
             )
         },
     ) { padding ->
-        if (!model.ready) {
+        if (!state.ready) {
             SkeletonOrProblem(
-                problem = Problem("Не удалось прочитать поездку", "Вернитесь назад и откройте её снова"),
+                problem = Problem(
+                    stringResource(Res.string.trip_edit_read_failed),
+                    stringResource(Res.string.trip_edit_read_failed_hint),
+                ),
                 modifier = Modifier.padding(padding),
             ) { FormSkeleton() }
             return@Scaffold
@@ -115,62 +155,57 @@ fun TripEditScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             OutlinedTextField(
-                value = model.title,
-                onValueChange = { model.title = it },
-                label = { Text("Название") },
+                value = state.title,
+                onValueChange = { model.edit { copy(title = it) } },
+                label = { Text(stringResource(Res.string.trip_edit_title)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedTextField(
-                value = model.description,
-                onValueChange = { model.description = it },
-                label = { Text("Описание") },
+                value = state.description,
+                onValueChange = { model.edit { copy(description = it) } },
+                label = { Text(stringResource(Res.string.trip_edit_description)) },
                 minLines = 2,
                 modifier = Modifier.fillMaxWidth(),
             )
             OutlinedButton(onClick = { pickingDates = true }, modifier = Modifier.fillMaxWidth()) {
                 Icon(Icons.Default.DateRange, contentDescription = null)
-                Text(
-                    formatDateRange(model.startDate, model.endDate),
-                    modifier = Modifier.padding(start = 8.dp),
-                )
+                Text(formatDateRange(state.startDate, state.endDate), modifier = Modifier.padding(start = 8.dp))
             }
-            Button(
-                onClick = { model.save(onSaved) },
-                enabled = model.canSave,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Text("Сохранить")
+            Button(onClick = model::save, enabled = state.canSave, modifier = Modifier.fillMaxWidth()) {
+                Text(stringResource(Res.string.action_save))
             }
         }
     }
 
     if (pickingDates) {
-        val state = rememberDateRangePickerState(
-            initialSelectedStartDateMillis = model.startDate.toPickerMillis(),
-            initialSelectedEndDateMillis = model.endDate.toPickerMillis(),
+        val picker = rememberDateRangePickerState(
+            initialSelectedStartDateMillis = state.startDate.toPickerMillis(),
+            initialSelectedEndDateMillis = state.endDate.toPickerMillis(),
         )
         DatePickerDialog(
             onDismissRequest = { pickingDates = false },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val start = state.selectedStartDateMillis
+                        val start = picker.selectedStartDateMillis
                         if (start != null) {
                             // Выбрана одна дата — поездка на один день.
-                            val end = state.selectedEndDateMillis ?: start
-                            model.setDates(pickerMillisToDate(start), pickerMillisToDate(end))
+                            val end = picker.selectedEndDateMillis ?: start
+                            model.edit { copy(startDate = pickerMillisToDate(start), endDate = pickerMillisToDate(end)) }
                         }
                         pickingDates = false
                     },
-                    enabled = state.selectedStartDateMillis != null,
-                ) { Text("Готово") }
+                    enabled = picker.selectedStartDateMillis != null,
+                ) { Text(stringResource(Res.string.action_done)) }
             },
-            dismissButton = { TextButton(onClick = { pickingDates = false }) { Text("Отмена") } },
+            dismissButton = {
+                TextButton(onClick = { pickingDates = false }) { Text(stringResource(Res.string.action_cancel)) }
+            },
         ) {
             DateRangePicker(
-                state = state,
-                title = { Text("Даты поездки", Modifier.padding(start = 24.dp, top = 16.dp)) },
+                state = picker,
+                title = { Text(stringResource(Res.string.trip_edit_dates), Modifier.padding(start = 24.dp, top = 16.dp)) },
                 showModeToggle = false,
                 modifier = Modifier.fillMaxWidth().weight(1f),
             )

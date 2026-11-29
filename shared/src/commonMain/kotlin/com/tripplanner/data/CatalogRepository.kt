@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.LocalTime
 import kotlinx.serialization.builtins.ListSerializer
 
 /**
@@ -106,14 +107,13 @@ class CatalogRepository(private val store: LocalStore, private val api: Api) {
      */
     suspend fun route(profile: TravelProfile, points: List<GeoPoint>): Route {
         val key = routeKey(profile, points)
-        val cached = withContext(io) { store.queries.selectRoute(key).executeAsOneOrNull() }
-            ?.let { runCatching { AppJson.decodeFromString(Route.serializer(), it) }.getOrNull() }
+        val cached = withContext(io) { store.route(key) }
         if (cached != null) return cached
-        val route = api.route(RouteRequest(profile.code, points))
+        val route = api.route(RouteRequest(profile, points))
         // Приближённый маршрут (сервер остался без маршрутизатора) не запоминаем:
         // в следующий раз нужен настоящий.
         if (!route.approximate) {
-            withContext(io) { store.queries.upsertRoute(key, AppJson.encodeToString(Route.serializer(), route)) }
+            withContext(io) { store.saveRoute(key, route) }
         }
         return route
     }
@@ -129,9 +129,9 @@ class CatalogRepository(private val store: LocalStore, private val api: Api) {
             start = start,
             days = days,
             interests = interests,
-            profile = profile.code,
-            pace = pace.code,
-            dayStart = "10:00:00",
+            profile = profile,
+            pace = pace,
+            dayStart = DAY_START,
         ),
     )
 
@@ -152,9 +152,12 @@ class CatalogRepository(private val store: LocalStore, private val api: Api) {
     private companion object {
         const val KEY_CATEGORIES = "categories"
         const val KEY_CITIES = "cities"
+
+        /** С какого часа сервер начинает день в подобранном маршруте. */
+        val DAY_START = LocalTime(10, 0)
     }
 }
 
 /** Ключ кэша маршрута. Координаты округляются до ~1 м, как и на сервере. */
 fun routeKey(profile: TravelProfile, points: List<GeoPoint>): String =
-    profile.code + "|" + points.joinToString(";") { "${(it.lat * 1e5).roundToLong()},${(it.lon * 1e5).roundToLong()}" }
+    profile.name + "|" + points.joinToString(";") { "${(it.lat * 1e5).roundToLong()},${(it.lon * 1e5).roundToLong()}" }

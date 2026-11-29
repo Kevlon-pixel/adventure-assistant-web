@@ -11,7 +11,7 @@ import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
-import com.tripplanner.data.AppGraph
+import com.tripplanner.AppGraph
 import com.tripplanner.data.PushTokenSource
 import kotlin.coroutines.resume
 import kotlinx.coroutines.launch
@@ -34,9 +34,9 @@ fun createReminderChannel(context: Context) {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
     val channel = NotificationChannel(
         REMINDERS_CHANNEL,
-        "Напоминания о поездке",
+        context.getString(R.string.reminders_channel_name),
         NotificationManager.IMPORTANCE_HIGH,
-    ).apply { description = "Перед началом пунктов расписания" }
+    ).apply { description = context.getString(R.string.reminders_channel_description) }
     context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
 }
 

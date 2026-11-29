@@ -1,5 +1,8 @@
 package com.tripplanner.model
 
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalTime
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNamingStrategy
@@ -23,10 +26,10 @@ val AppJson = Json {
 val EditJson = Json(AppJson) { explicitNulls = true }
 
 /** Роли пользователей. [code] — как роль называет сервер. */
-enum class UserRole(val code: String, val title: String) {
-    User("user", "Пользователь"),
-    Moderator("moderator", "Модератор"),
-    Admin("admin", "Администратор"),
+enum class UserRole(val code: String) {
+    User("user"),
+    Moderator("moderator"),
+    Admin("admin"),
 }
 
 // --- Пользователь ---
@@ -142,8 +145,8 @@ data class Trip(
     val id: String,
     val title: String,
     val description: String? = null,
-    val startDate: String,
-    val endDate: String,
+    val startDate: LocalDate,
+    val endDate: LocalDate,
     val coverUrl: String? = null,
     val updatedAt: String,
     val deletedAt: String? = null,
@@ -159,7 +162,8 @@ data class TripItem(
     val customLon: Double? = null,
     val dayIndex: Int,
     val position: Int,
-    val startTime: String? = null,
+    // Время по месту, без часового пояса: «10:30» значит 10:30 там, где проходит поездка.
+    val startTime: LocalTime? = null,
     val durationMin: Int? = null,
     val updatedAt: String,
     val deletedAt: String? = null,
@@ -221,7 +225,7 @@ data class UploadResponse(val url: String)
 data class GeoPoint(val lat: Double, val lon: Double)
 
 @Serializable
-data class RouteRequest(val profile: String, val points: List<GeoPoint>)
+data class RouteRequest(val profile: TravelProfile, val points: List<GeoPoint>)
 
 @Serializable
 data class RouteLeg(val distanceM: Double, val durationS: Double)
@@ -231,7 +235,7 @@ data class LineGeometry(val type: String = "LineString", val coordinates: List<L
 
 @Serializable
 data class Route(
-    val profile: String,
+    val profile: TravelProfile,
     val distanceM: Double,
     val durationS: Double,
     val geometry: LineGeometry,
@@ -244,15 +248,15 @@ data class PlanRequest(
     val start: GeoPoint,
     val days: Int,
     val interests: List<String>? = null,
-    val profile: String,
-    val pace: String,
-    val dayStart: String,
+    val profile: TravelProfile,
+    val pace: Pace,
+    val dayStart: LocalTime,
 )
 
 @Serializable
 data class PlanStop(
     val place: Place,
-    val startTime: String,
+    val startTime: LocalTime,
     val durationMin: Int,
     val travelDistanceM: Double,
     val travelDurationS: Double,
@@ -262,16 +266,27 @@ data class PlanStop(
 data class PlanDay(val dayIndex: Int, val stops: List<PlanStop>, val distanceM: Double, val durationMin: Int)
 
 @Serializable
-data class Plan(val profile: String, val days: List<PlanDay>)
+data class Plan(val profile: TravelProfile, val days: List<PlanDay>)
 
 /** Способ передвижения — совпадает с профилями маршрутизатора на сервере. */
-enum class TravelProfile(val code: String, val title: String) {
-    Foot("foot", "Пешком"),
-    Car("car", "На машине"),
+@Serializable
+enum class TravelProfile {
+    @SerialName("foot")
+    Foot,
+
+    @SerialName("car")
+    Car,
 }
 
-enum class Pace(val code: String, val title: String) {
-    Relaxed("relaxed", "Спокойный"),
-    Normal("normal", "Обычный"),
-    Intense("intense", "Насыщенный"),
+/** Темп поездки: сколько активного времени сервер закладывает в день. */
+@Serializable
+enum class Pace {
+    @SerialName("relaxed")
+    Relaxed,
+
+    @SerialName("normal")
+    Normal,
+
+    @SerialName("intense")
+    Intense,
 }

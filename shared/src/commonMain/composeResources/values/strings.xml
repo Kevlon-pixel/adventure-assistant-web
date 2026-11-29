@@ -1,0 +1,283 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Тексты интерфейса. Форматы дат, единиц и склонение слов — в ui/Formatting.kt. -->
+<resources>
+
+    <!-- Общее -->
+    <string name="app_name">Планировщик поездок</string>
+    <string name="action_back">Назад</string>
+    <string name="action_retry">Повторить</string>
+    <string name="action_save">Сохранить</string>
+    <string name="action_cancel">Отмена</string>
+    <string name="action_delete">Удалить</string>
+    <string name="action_close">Закрыть</string>
+    <string name="action_done">Готово</string>
+    <string name="action_clear">Очистить</string>
+    <string name="loading">Загрузка</string>
+    <string name="problem_check_connection">Проверьте соединение с интернетом</string>
+
+    <!-- Ошибки -->
+    <string name="error_no_connection">Нет соединения с сервером</string>
+    <string name="error_session_expired">Сессия истекла, войдите снова</string>
+    <string name="error_server">Ошибка сервера (%1$d)</string>
+    <string name="error_unknown">Что-то пошло не так</string>
+    <string name="error_push_unavailable">Не удалось подключить уведомления на этом устройстве</string>
+    <string name="error_wrong_credentials">Неверная почта или пароль</string>
+    <string name="error_email_taken">Эта почта уже зарегистрирована</string>
+    <string name="error_too_many_attempts">Слишком много попыток. Попробуйте через минуту</string>
+    <string name="error_forbidden">Недостаточно прав</string>
+    <string name="error_category_in_use">В категории есть места: сначала перенесите их в другую</string>
+    <string name="error_category_exists">Категория с таким кодом уже есть</string>
+    <string name="error_own_role">Снять роль администратора с самого себя нельзя</string>
+
+    <!-- Способ передвижения и темп -->
+    <string name="profile_foot">Пешком</string>
+    <string name="profile_car">На машине</string>
+    <string name="pace_relaxed">Спокойный</string>
+    <string name="pace_normal">Обычный</string>
+    <string name="pace_intense">Насыщенный</string>
+
+    <!-- Роли -->
+    <string name="role_user">Пользователь</string>
+    <string name="role_moderator">Модератор</string>
+    <string name="role_admin">Администратор</string>
+
+    <!-- Вход и регистрация -->
+    <string name="auth_subtitle_login">Войдите в аккаунт</string>
+    <string name="auth_subtitle_register">Создайте аккаунт, чтобы планы хранились на сервере</string>
+    <string name="auth_name">Имя</string>
+    <string name="auth_email">Электронная почта</string>
+    <string name="auth_password">Пароль</string>
+    <string name="auth_password_hint">Не короче %1$d символов</string>
+    <string name="auth_server_address">Адрес сервера</string>
+    <string name="auth_server_hint">Например, http://192.168.1.10:8000</string>
+    <string name="auth_login">Войти</string>
+    <string name="auth_register">Зарегистрироваться</string>
+    <string name="auth_have_account">У меня уже есть аккаунт</string>
+    <string name="auth_create_account">Создать аккаунт</string>
+    <string name="auth_server">Сервер: %1$s</string>
+
+    <!-- Главный экран и список поездок -->
+    <string name="tab_trips">Поездки</string>
+    <string name="tab_catalog">Каталог</string>
+    <string name="tab_profile">Профиль</string>
+    <string name="trips_plan">Подобрать маршрут</string>
+    <string name="trips_new">Новая поездка</string>
+    <string name="trips_read_failed">Не удалось прочитать поездки</string>
+    <string name="trips_read_failed_hint">Перезапустите приложение</string>
+    <string name="trips_sync_failed">Не удалось синхронизировать: %1$s</string>
+    <string name="trips_load_failed">Не удалось загрузить поездки</string>
+    <string name="trips_empty">Поездок пока нет</string>
+    <string name="trips_empty_hint">Создайте поездку кнопкой «Новая поездка» или подберите маршрут — звёздочка вверху экрана</string>
+
+    <!-- Профиль -->
+    <string name="profile_interests">Интересы</string>
+    <string name="profile_interests_hint">Учитываются при подборе маршрута</string>
+    <string name="profile_reminders">Напоминания</string>
+    <string name="profile_reminders_hint">Перед началом пунктов расписания, у которых задано время</string>
+    <string name="profile_notifications_denied">Уведомления запрещены. Разрешить их можно в настройках телефона</string>
+    <string name="profile_management">Управление</string>
+    <string name="profile_role">Ваша роль: %1$s</string>
+    <string name="profile_moderator_panel">Панель модератора</string>
+    <string name="profile_admin_panel">Панель администратора</string>
+    <string name="profile_sync">Синхронизация</string>
+    <string name="profile_server">Сервер: %1$s</string>
+    <string name="profile_sync_now">Синхронизировать сейчас</string>
+    <string name="profile_syncing">Синхронизация…</string>
+    <string name="profile_logout">Выйти из аккаунта</string>
+    <string name="categories_slow">Категории загружаются слишком долго</string>
+    <string name="categories_failed">Не удалось загрузить категории</string>
+    <string name="categories_empty">В каталоге пока нет категорий</string>
+
+    <!-- Каталог -->
+    <string name="catalog_search_hint">Название или описание</string>
+    <string name="catalog_show_list">Показать списком</string>
+    <string name="catalog_show_map">Показать на карте</string>
+    <string name="catalog_slow">Каталог загружается слишком долго</string>
+    <string name="catalog_failed">Не удалось загрузить каталог</string>
+    <string name="catalog_nothing_found">Ничего не найдено</string>
+    <string name="catalog_nothing_found_hint">Измените запрос или снимите фильтры</string>
+    <string name="catalog_empty">В каталоге пока нет мест</string>
+    <string name="catalog_add_to_trip">Добавить в поездку</string>
+    <string name="catalog_added_to_trip">«%1$s» добавлено в поездку</string>
+    <string name="catalog_pick_title">Добавить место · день %1$d</string>
+    <string name="catalog_hidden">Скрыто</string>
+
+    <!-- Карточка места -->
+    <string name="place_slow">Место загружается слишком долго</string>
+    <string name="place_failed">Не удалось открыть место</string>
+    <string name="place_add_to_day">Добавить в день %1$d</string>
+    <string name="place_added">Добавлено в поездку</string>
+    <string name="place_visit">На посещение</string>
+    <string name="place_address">Адрес</string>
+    <string name="place_hours">Часы работы</string>
+    <string name="place_phone">Телефон</string>
+    <string name="place_website">Сайт</string>
+    <string name="place_wikipedia">Википедия</string>
+    <string name="place_which_trip">В какую поездку?</string>
+    <string name="place_which_day">В какой день?</string>
+    <string name="day_number">День %1$d</string>
+
+    <!-- Подбор маршрута -->
+    <string name="plan_title">Подбор маршрута</string>
+    <string name="plan_slow">Маршрут подбирается дольше обычного</string>
+    <string name="plan_slow_hint">Подождите ещё немного или проверьте соединение с интернетом</string>
+    <string name="plan_options_slow">Параметры подбора загружаются слишком долго</string>
+    <string name="plan_options_failed">Не удалось загрузить параметры подбора</string>
+    <string name="plan_options_empty">В каталоге пока нет мест, из которых можно составить маршрут</string>
+    <string name="plan_from">Откуда начинать</string>
+    <string name="plan_city_option">%1$s · %2$s</string>
+    <string name="plan_when">Когда</string>
+    <string name="plan_from_date">с %1$s</string>
+    <string name="plan_days">%1$d дн.</string>
+    <string name="plan_more_days">Больше дней</string>
+    <string name="plan_fewer_days">Меньше дней</string>
+    <string name="plan_interests">Что интересно</string>
+    <string name="plan_transport">Как передвигаться</string>
+    <string name="plan_pace">Темп</string>
+    <string name="plan_generate">Подобрать маршрут</string>
+    <string name="plan_nothing">Подходящих мест не нашлось</string>
+    <string name="plan_nothing_hint">Попробуйте другой город, интересы, темп или способ передвижения</string>
+    <string name="plan_trip_title">Название поездки</string>
+    <string name="plan_save">Сохранить как поездку</string>
+    <string name="plan_change">Изменить параметры</string>
+    <string name="plan_day_title">День %1$d · %2$s</string>
+    <string name="plan_day_summary">%1$s в пути · всего %2$s</string>
+
+    <!-- Форма поездки -->
+    <string name="trip_edit_new">Новая поездка</string>
+    <string name="trip_edit_existing">Редактирование</string>
+    <string name="trip_edit_read_failed">Не удалось прочитать поездку</string>
+    <string name="trip_edit_read_failed_hint">Вернитесь назад и откройте её снова</string>
+    <string name="trip_edit_title">Название</string>
+    <string name="trip_edit_description">Описание</string>
+    <string name="trip_edit_dates">Даты поездки</string>
+
+    <!-- Панели модератора и администратора -->
+    <string name="moderator_panel_places">Места каталога</string>
+    <string name="moderator_panel_places_hint">Правка, добавление, скрытие и удаление мест</string>
+    <string name="moderator_panel_categories">Категории</string>
+    <string name="moderator_panel_categories_hint">Названия и типовое время на посещение</string>
+    <string name="admin_users">Пользователи и роли</string>
+    <string name="admin_users_hint">Кто может править каталог и управлять сервером</string>
+    <string name="admin_environment">Окружение</string>
+    <string name="admin_current_server">Сервер, с которым работает приложение: %1$s</string>
+    <string name="admin_switch_title">Перейти на «%1$s»?</string>
+    <string name="admin_switch_text">Вы выйдете из аккаунта: у каждого сервера свои пользователи и поездки. Несинхронизированные правки перед выходом будут отправлены.</string>
+    <string name="admin_switch_confirm">Перейти</string>
+    <string name="users_search_hint">Почта или имя</string>
+    <string name="users_slow">Список пользователей загружается слишком долго</string>
+    <string name="users_failed">Не удалось загрузить пользователей</string>
+    <string name="users_nothing">Никого не найдено</string>
+    <string name="users_nothing_hint">Измените запрос</string>
+    <string name="role_user_hint">Свои поездки</string>
+    <string name="role_moderator_hint">Ещё и правка каталога</string>
+    <string name="role_admin_hint">Ещё и роли, и выбор окружения</string>
+
+    <!-- Категории -->
+    <string name="category_new">Новая категория</string>
+    <string name="category_edit">Категория</string>
+    <string name="category_summary">%1$s · посещение %2$s</string>
+    <string name="category_name">Название</string>
+    <string name="category_code">Код</string>
+    <string name="category_code_hint">Латинские буквы, цифры и «_». Потом не меняется</string>
+    <string name="category_visit">Время на посещение, мин</string>
+    <string name="category_visit_hint">Для мест, у которых своё время не задано</string>
+    <string name="category_delete">Удалить категорию</string>
+
+    <!-- Форма места -->
+    <string name="place_edit_new">Новое место</string>
+    <string name="place_edit_existing">Правка места</string>
+    <string name="place_edit_category">Категория</string>
+    <string name="place_edit_point">Точка на карте</string>
+    <string name="place_edit_point_hint">Двигайте карту, пока метка не встанет на место</string>
+    <string name="place_edit_description">Описание</string>
+    <string name="place_edit_city">Город</string>
+    <string name="place_edit_wikipedia">Статья в Википедии</string>
+    <string name="place_edit_visit_default">Пусто — как у категории</string>
+    <string name="place_edit_visit_default_value">Пусто — как у категории: %1$d мин</string>
+    <string name="place_edit_popularity">Известность: %1$d %%</string>
+    <string name="place_edit_popularity_hint">Чем выше, тем раньше место в каталоге и тем охотнее оно попадает в подобранный маршрут</string>
+    <string name="place_edit_photo">Фотография</string>
+    <string name="place_edit_photo_remove">Убрать</string>
+    <string name="place_edit_published">Показывать в каталоге</string>
+    <string name="place_edit_published_hint">Скрытое место видят только модераторы</string>
+    <string name="place_edit_delete">Удалить место</string>
+    <string name="place_edit_delete_title">Удалить место?</string>
+    <string name="place_edit_delete_text">Место пропадёт из каталога у всех. В поездках, где оно стоит, останется пункт без места.</string>
+
+    <!-- Фотографии -->
+    <string name="photo_from_gallery">Добавить фото из галереи</string>
+    <string name="photo_take">Сделать снимок</string>
+    <string name="photo_remove">Убрать фото</string>
+    <string name="photo">Фотография</string>
+
+    <!-- Экран поездки -->
+    <string name="trip_tab_plan">План</string>
+    <string name="trip_tab_map">Карта</string>
+    <string name="trip_tab_notes">Заметки</string>
+    <string name="trip_edit">Изменить</string>
+    <string name="trip_delete">Удалить поездку</string>
+    <string name="trip_delete_title">Удалить поездку?</string>
+    <string name="trip_delete_text">План, заметки и расписание будут удалены на всех устройствах.</string>
+
+    <!-- План дня -->
+    <string name="plan_tab_route">Дорога за день: %1$s, %2$s</string>
+    <string name="plan_tab_read_failed">Не удалось прочитать план</string>
+    <string name="plan_tab_reopen">Вернитесь назад и откройте поездку снова</string>
+    <string name="plan_tab_empty">На этот день ничего не запланировано</string>
+    <string name="plan_tab_empty_hint">Добавьте место кнопкой ниже</string>
+    <string name="plan_tab_travel">%1$s в пути</string>
+    <string name="plan_tab_add">Добавить место</string>
+    <string name="plan_tab_move_title">Перенести на день</string>
+    <string name="item_up">Выше</string>
+    <string name="item_down">Ниже</string>
+    <string name="item_actions">Действия</string>
+    <string name="item_time">Время начала</string>
+    <string name="item_move_day">Перенести на другой день</string>
+    <string name="item_remove">Убрать из поездки</string>
+    <string name="time_reset">Сбросить</string>
+
+    <!-- Карта дня и карта без сети -->
+    <string name="route_summary">%1$s · %2$s</string>
+    <string name="route_summary_approximate">%1$s · %2$s · по прямой</string>
+    <string name="offline_download">Скачать карту</string>
+    <string name="offline_downloading">Загрузка карты · %1$d %%</string>
+    <string name="offline_cancel">Отменить</string>
+    <string name="offline_resume">Продолжить загрузку · %1$d %%</string>
+    <string name="offline_saved">Карта сохранена · %1$s</string>
+    <string name="offline_update">Обновить</string>
+    <string name="offline_failed">Карта не скачалась · повторить</string>
+    <string name="offline_cancel_title">Отменить загрузку карты?</string>
+    <string name="offline_remove_title">Удалить сохранённую карту?</string>
+    <string name="offline_remove_text">Без сети карта этой поездки будет видна только на уже просмотренных участках.</string>
+    <string name="offline_cancel_confirm">Отменить загрузку</string>
+    <string name="offline_storage_failed">Не удалось обратиться к хранилищу карт</string>
+
+    <!-- Заметки -->
+    <string name="notes_read_failed">Не удалось прочитать заметки</string>
+    <string name="notes_empty">Заметок пока нет</string>
+    <string name="notes_empty_hint">Запишите первую в поле внизу</string>
+    <string name="notes_new">Новая заметка</string>
+    <string name="notes_add">Добавить заметку</string>
+    <string name="notes_edit">Изменить заметку</string>
+    <string name="notes_delete">Удалить заметку</string>
+    <string name="notes_dialog_title">Заметка</string>
+    <string name="notes_photos_partly_failed">Не удалось добавить часть фотографий</string>
+
+    <!-- Вид карты и внешние карты -->
+    <string name="map_style">Вид карты</string>
+    <string name="map_style_hint">Сохранённые карты поездок остаются в том виде, в котором скачаны.</string>
+    <string name="map_style_choose">Выбрать</string>
+    <string name="map_style_standard">Стандартная</string>
+    <string name="map_style_bright">Яркая</string>
+    <string name="map_style_light">Светлая</string>
+    <string name="map_style_dark">Тёмная</string>
+    <string name="map_open_in">Открыть в картах</string>
+    <string name="external_map_yandex">Яндекс Карты</string>
+    <string name="external_map_2gis">2ГИС</string>
+    <string name="external_map_google">Google Карты</string>
+    <string name="offline_download_confirm">Скачать</string>
+    <string name="offline_download_hint">Карта сохранится в выбранном виде и будет показываться в нём.</string>
+    <string name="offline_saved_title">Сохранённая карта</string>
+    <string name="offline_redownload">Скачать заново</string>
+</resources>

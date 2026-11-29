@@ -13,12 +13,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
-import com.tripplanner.data.MAP_STYLE
+import com.tripplanner.data.MapStyle
+import com.tripplanner.map.url
 import com.tripplanner.model.GeoPoint
 import kotlinx.coroutines.flow.drop
 import kotlinx.serialization.json.JsonPrimitive
@@ -53,20 +55,29 @@ import org.maplibre.spatialk.geojson.Position
 /** Точка на карте. [label] рисуется внутри маркера — например, порядковый номер в маршруте. */
 data class MapMarker(val id: String, val lat: Double, val lon: Double, val label: String = "")
 
-// Шрифт должен быть среди тех, что раздаёт сервер стиля карты.
-private val LABEL_FONT = listOf("Noto Sans Bold")
+/** Вид карты, выбранный в настройках. Задаётся один раз в корне приложения. */
+val LocalMapStyle = staticCompositionLocalOf { MapStyle.Standard }
+
+// Шрифт должен быть в каждом виде карты: в сохранённый участок попадают только шрифты его стиля,
+// а этим подписаны номера точек. Обычное начертание есть во всех видах, полужирного в тёмном нет.
+private val LABEL_FONT = listOf("Noto Sans Regular")
 
 /**
  * Карта с маркерами и линией маршрута. Камера сама подстраивается так,
  * чтобы всё показанное помещалось на экране.
  *
  * @param route линия маршрута как список пар [долгота, широта]
+ * @param style вид карты; у поездки с сохранённой картой — тот, в котором она сохранена
+ * @param compact карта занимает малую часть экрана: поля вокруг точек меньше, иначе на них
+ *   уйдёт почти вся высота
  */
 @Composable
 fun PlannerMap(
     markers: List<MapMarker>,
     modifier: Modifier = Modifier,
     route: List<List<Double>>? = null,
+    style: MapStyle = LocalMapStyle.current,
+    compact: Boolean = false,
     onMarkerClick: ((String) -> Unit)? = null,
 ) {
     val markerColor = MaterialTheme.colorScheme.primary
@@ -77,7 +88,7 @@ fun PlannerMap(
 
     val first = markers.firstOrNull()
     val state = rememberMapState(
-        baseStyle = BaseStyle.Uri(MAP_STYLE),
+        baseStyle = BaseStyle.Uri(style.url),
         initialCameraPosition = CameraPosition(
             center = Position(longitude = first?.lon ?: 0.0, latitude = first?.lat ?: 0.0),
             zoom = if (first != null) 13.0 else 1.0,
@@ -141,7 +152,7 @@ fun PlannerMap(
         val lats = markers.map { it.lat } + route.orEmpty().map { it[1] }
         if (lons.isEmpty()) null else listOf(lons.min(), lats.min(), lons.max(), lats.max())
     }
-    LaunchedEffect(state, bounds) {
+    LaunchedEffect(state, bounds, compact) {
         val (west, south, east, north) = bounds ?: return@LaunchedEffect
         if (west == east && south == north) {
             state.animateCamera(CameraUpdate(center = Position(longitude = west, latitude = south), zoom = 14.0))
@@ -149,7 +160,7 @@ fun PlannerMap(
             state.animateCameraToBounds(
                 boundingBox = BoundingBox(west = west, south = south, east = east, north = north),
                 // Снизу отступ больше: там поверх карты лежит строка с указанием источника данных.
-                fit = CameraFit(fitPadding = DpPadding(left = 48.dp, top = 56.dp, right = 48.dp, bottom = 80.dp)),
+                fit = CameraFit(fitPadding = if (compact) COMPACT_FIT_PADDING else FIT_PADDING),
             )
         }
     }
@@ -167,7 +178,7 @@ fun PlannerMap(
 @Composable
 fun PointPickerMap(start: GeoPoint, zoom: Double, onMove: (GeoPoint) -> Unit, modifier: Modifier = Modifier) {
     val state = rememberMapState(
-        baseStyle = BaseStyle.Uri(MAP_STYLE),
+        baseStyle = BaseStyle.Uri(LocalMapStyle.current.url),
         initialCameraPosition = CameraPosition(
             center = Position(longitude = start.lon, latitude = start.lat),
             zoom = zoom,
@@ -193,6 +204,9 @@ fun PointPickerMap(start: GeoPoint, zoom: Double, onMove: (GeoPoint) -> Unit, mo
 }
 
 private val PICKER_PIN_SIZE = 40.dp
+
+private val FIT_PADDING = DpPadding(left = 48.dp, top = 56.dp, right = 48.dp, bottom = 80.dp)
+private val COMPACT_FIT_PADDING = DpPadding(left = 24.dp, top = 24.dp, right = 24.dp, bottom = 56.dp)
 
 private fun markersGeoJson(markers: List<MapMarker>): String = buildJsonObject {
     put("type", "FeatureCollection")

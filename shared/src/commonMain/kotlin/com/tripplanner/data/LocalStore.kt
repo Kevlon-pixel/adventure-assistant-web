@@ -1,5 +1,8 @@
 package com.tripplanner.data
 
+import app.cash.sqldelight.coroutines.asFlow
+import app.cash.sqldelight.coroutines.mapToList
+import app.cash.sqldelight.coroutines.mapToOneOrNull
 import app.cash.sqldelight.db.SqlDriver
 import com.tripplanner.db.AppDatabase
 import com.tripplanner.db.SchemaQueries
@@ -7,11 +10,20 @@ import com.tripplanner.db.Trip_item
 import com.tripplanner.db.Trip_note
 import com.tripplanner.model.AppJson
 import com.tripplanner.model.Place
+import com.tripplanner.model.PlannedItem
+import com.tripplanner.model.Route
 import com.tripplanner.model.Trip
 import com.tripplanner.model.TripItem
 import com.tripplanner.model.TripNote
+import com.tripplanner.model.TripSummary
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalTime
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import com.tripplanner.db.Trip as TripRow
@@ -28,10 +40,16 @@ fun nowIso(): String = Clock.System.now().toString()
 
 private val photosSerializer = ListSerializer(String.serializer())
 
-/** Обёртка над локальной базой: переводит строки таблиц в модели приложения и обратно. */
-class LocalStore(driver: SqlDriver) {
-    val database = AppDatabase(driver)
-    val queries: SchemaQueries = database.schemaQueries
+/**
+ * Локальная база приложения. Единственное место, где есть SQL и строки таблиц: наружу
+ * отдаются только модели приложения. Сами операции синхронные — в какой поток их
+ * выносить, решает вызывающий; потоки изменений считаются на [io].
+ */
+class LocalStore(driver: SqlDriver, private val io: CoroutineDispatcher = Dispatchers.Default) {
+    private val queries: SchemaQueries = AppDatabase(driver).schemaQueries
+
+    /** Несколько правок одним неделимым действием. */
+    fun <T> transaction(block: () -> T): T = queries.transactionWithResult { block() }
 
     // --- Места ---
 
@@ -48,30 +66,101 @@ class LocalStore(driver: SqlDriver) {
 
     fun place(id: String): Place? = queries.selectPlace(id).executeAsOneOrNull()?.let(::decodePlace)
 
-    // --- Мелкие значения ---
+    // --- Поездки ---
 
-    fun value(key: String): String? = queries.getValue(key).executeAsOneOrNull()
-
-    fun putValue(key: String, value: String) {
-        queries.putValue(key, value)
+    fun observeTrips(): Flow<List<TripSummary>> = queries.selectTrips().asFlow().mapToList(io).map { rows ->
+        rows.map { row ->
+            TripSummary(
+                trip = Trip(
+                    id = row.id,
+                    title = row.title,
+                    description = row.description,
+                    startDate = LocalDate.parse(row.start_date),
+                    endDate = LocalDate.parse(row.end_date),
+                    coverUrl = row.cover_url,
+                    updatedAt = row.updated_at,
+                ),
+                itemsCount = row.items_count.toInt(),
+            )
+        }
     }
 
-    // --- Запись строк ---
+    /** Поездка вместе с меткой удаления: скрывать ли удалённую, решает вызывающий. */
+    fun observeTrip(id: String): Flow<Trip?> =
+        queries.selectTrip(id).asFlow().mapToOneOrNull(io).map { it?.toModel() }
+
+    fun trip(id: String): Trip? = queries.selectTrip(id).executeAsOneOrNull()?.toModel()
 
     fun upsert(trip: Trip, dirty: Boolean) {
         queries.upsertTrip(
-            trip.id, trip.title, trip.description, trip.startDate, trip.endDate, trip.coverUrl,
-            trip.updatedAt, trip.deletedAt, dirty.toLong(),
+            trip.id, trip.title, trip.description, trip.startDate.toString(), trip.endDate.toString(),
+            trip.coverUrl, trip.updatedAt, trip.deletedAt, dirty.toLong(),
         )
     }
+
+    /** Стирает поездку вместе с её пунктами и заметками. */
+    fun eraseTrip(id: String) {
+        queries.transaction {
+            queries.deleteTrip(id)
+            queries.deleteItemsOfTrip(id)
+            queries.deleteNotesOfTrip(id)
+        }
+    }
+
+    // --- Пункты расписания ---
+
+    fun observeItems(tripId: String): Flow<List<PlannedItem>> =
+        queries.selectItems(tripId).asFlow().mapToList(io).map { rows ->
+            rows.map { row ->
+                PlannedItem(
+                    item = TripItem(
+                        id = row.id,
+                        tripId = row.trip_id,
+                        placeId = row.place_id,
+                        customTitle = row.custom_title,
+                        customLat = row.custom_lat,
+                        customLon = row.custom_lon,
+                        dayIndex = row.day_index.toInt(),
+                        position = row.position.toInt(),
+                        startTime = row.start_time?.let(LocalTime::parse),
+                        durationMin = row.duration_min?.toInt(),
+                        updatedAt = row.updated_at,
+                    ),
+                    place = row.place_json?.let(::decodePlace),
+                )
+            }
+        }
+
+    fun item(id: String): TripItem? = queries.selectItem(id).executeAsOneOrNull()?.toModel()
+
+    /** Пункты дня по порядку. */
+    fun itemsOfDay(tripId: String, dayIndex: Int): List<TripItem> =
+        queries.selectItemsOfDay(tripId, dayIndex.toLong()).executeAsList().map { it.toModel() }
+
+    /** Пункты дней после [dayIndex] — те, что выпадут из поездки, если её сократить. */
+    fun itemsAfterDay(tripId: String, dayIndex: Int): List<TripItem> =
+        queries.selectItemsAfterDay(tripId, dayIndex.toLong()).executeAsList().map { it.toModel() }
 
     fun upsert(item: TripItem, dirty: Boolean) {
         queries.upsertItem(
             item.id, item.tripId, item.placeId, item.customTitle, item.customLat, item.customLon,
-            item.dayIndex.toLong(), item.position.toLong(), item.startTime, item.durationMin?.toLong(),
-            item.updatedAt, item.deletedAt, dirty.toLong(),
+            item.dayIndex.toLong(), item.position.toLong(), item.startTime?.toString(),
+            item.durationMin?.toLong(), item.updatedAt, item.deletedAt, dirty.toLong(),
         )
     }
+
+    fun eraseItem(id: String) {
+        queries.deleteItem(id)
+    }
+
+    // --- Заметки ---
+
+    fun observeNotes(tripId: String): Flow<List<TripNote>> =
+        queries.selectNotes(tripId).asFlow().mapToList(io).map { rows -> rows.map { it.toModel() } }
+
+    fun notes(tripId: String): List<TripNote> = queries.selectNotes(tripId).executeAsList().map { it.toModel() }
+
+    fun note(id: String): TripNote? = queries.selectNote(id).executeAsOneOrNull()?.toModel()
 
     fun upsert(note: TripNote, dirty: Boolean) {
         queries.upsertNote(
@@ -79,6 +168,56 @@ class LocalStore(driver: SqlDriver) {
             AppJson.encodeToString(photosSerializer, note.photos),
             note.createdAt, note.updatedAt, note.deletedAt, dirty.toLong(),
         )
+    }
+
+    fun eraseNote(id: String) {
+        queries.deleteNote(id)
+    }
+
+    // --- Очередь синхронизации ---
+    // Строка с пометкой dirty изменена на устройстве и ещё не подтверждена сервером.
+
+    fun dirtyTrips(limit: Int): List<Trip> = queries.dirtyTrips(limit.toLong()).executeAsList().map { it.toModel() }
+
+    fun dirtyItems(limit: Int): List<TripItem> =
+        queries.dirtyItems(limit.toLong()).executeAsList().map { it.toModel() }
+
+    fun dirtyNotes(limit: Int): List<TripNote> =
+        queries.dirtyNotes(limit.toLong()).executeAsList().map { it.toModel() }
+
+    fun hasDirty(): Boolean = dirtyTrips(1).isNotEmpty() || dirtyItems(1).isNotEmpty() || dirtyNotes(1).isNotEmpty()
+
+    /** Время правки неотправленной строки либо null, если строки нет или она уже отправлена. */
+    fun pendingStamp(kind: RowKind, id: String): String? = when (kind) {
+        RowKind.Trip -> queries.selectTrip(id).executeAsOneOrNull()?.takeIf { it.dirty == 1L }?.updated_at
+        RowKind.Item -> queries.selectItem(id).executeAsOneOrNull()?.takeIf { it.dirty == 1L }?.updated_at
+        RowKind.Note -> queries.selectNote(id).executeAsOneOrNull()?.takeIf { it.dirty == 1L }?.updated_at
+    }
+
+    /** Снимает пометку «не отправлено», если строка с тех пор не менялась. */
+    fun clearDirty(kind: RowKind, id: String, updatedAt: String) {
+        when (kind) {
+            RowKind.Trip -> queries.clearTripDirty(id, updatedAt)
+            RowKind.Item -> queries.clearItemDirty(id, updatedAt)
+            RowKind.Note -> queries.clearNoteDirty(id, updatedAt)
+        }
+    }
+
+    // --- Маршруты ---
+
+    fun route(key: String): Route? = queries.selectRoute(key).executeAsOneOrNull()
+        ?.let { runCatching { AppJson.decodeFromString(Route.serializer(), it) }.getOrNull() }
+
+    fun saveRoute(key: String, route: Route) {
+        queries.upsertRoute(key, AppJson.encodeToString(Route.serializer(), route))
+    }
+
+    // --- Мелкие значения ---
+
+    fun value(key: String): String? = queries.getValue(key).executeAsOneOrNull()
+
+    fun putValue(key: String, value: String) {
+        queries.putValue(key, value)
     }
 
     /** Стирает личные данные при выходе из аккаунта. Каталог и маршруты общие — остаются. */
@@ -92,22 +231,29 @@ class LocalStore(driver: SqlDriver) {
     }
 }
 
-fun decodePlace(json: String): Place? =
+/** Вид синхронизируемой строки. [code] — как её называет сервер в списке отклонённых. */
+enum class RowKind(val code: String) {
+    Trip("trip"),
+    Item("item"),
+    Note("note"),
+}
+
+private fun decodePlace(json: String): Place? =
     // Старая запись кэша могла не пережить обновление формата — тогда места как будто нет.
     runCatching { AppJson.decodeFromString(Place.serializer(), json) }.getOrNull()
 
-fun TripRow.toModel() = Trip(
+private fun TripRow.toModel() = Trip(
     id = id,
     title = title,
     description = description,
-    startDate = start_date,
-    endDate = end_date,
+    startDate = LocalDate.parse(start_date),
+    endDate = LocalDate.parse(end_date),
     coverUrl = cover_url,
     updatedAt = updated_at,
     deletedAt = deleted_at,
 )
 
-fun Trip_item.toModel() = TripItem(
+private fun Trip_item.toModel() = TripItem(
     id = id,
     tripId = trip_id,
     placeId = place_id,
@@ -116,13 +262,13 @@ fun Trip_item.toModel() = TripItem(
     customLon = custom_lon,
     dayIndex = day_index.toInt(),
     position = position.toInt(),
-    startTime = start_time,
+    startTime = start_time?.let(LocalTime::parse),
     durationMin = duration_min?.toInt(),
     updatedAt = updated_at,
     deletedAt = deleted_at,
 )
 
-fun Trip_note.toModel() = TripNote(
+private fun Trip_note.toModel() = TripNote(
     id = id,
     tripId = trip_id,
     itemId = item_id,
