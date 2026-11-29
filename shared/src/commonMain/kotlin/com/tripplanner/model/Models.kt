@@ -16,6 +16,15 @@ val AppJson = Json {
     encodeDefaults = true
 }
 
+/**
+ * JSON для правок каталога: пустые поля передаются явным null. Сервер меняет только те
+ * поля, что пришли в запросе, — без явного null очистить поле было бы нельзя.
+ */
+val EditJson = Json(AppJson) { explicitNulls = true }
+
+/** Роли, которым сервер разрешает править каталог. */
+private val CATALOG_EDITOR_ROLES = setOf("moderator", "admin")
+
 // --- Пользователь ---
 
 @Serializable
@@ -25,7 +34,9 @@ data class User(
     val displayName: String,
     val role: String,
     val interests: List<String> = emptyList(),
-)
+) {
+    val canEditCatalog: Boolean get() = role in CATALOG_EDITOR_ROLES
+}
 
 @Serializable
 data class TokenPair(val accessToken: String, val refreshToken: String)
@@ -71,8 +82,42 @@ data class Place(
     val popularity: Double,
     val imageUrl: String? = null,
     val images: List<String> = emptyList(),
+    // Снятое с публикации место видят только модераторы.
+    val isPublished: Boolean = true,
     val distanceM: Double? = null,
 )
+
+/**
+ * Место в том виде, в каком его задаёт модератор. Пустое необязательное поле — null:
+ * на сервере оно очищается.
+ *
+ * @property visitDurationMin своё время на посещение; null — типовое для категории
+ */
+@Serializable
+data class PlaceDraft(
+    val name: String,
+    val category: String,
+    val lat: Double,
+    val lon: Double,
+    val description: String?,
+    val address: String?,
+    val city: String?,
+    val openingHours: String?,
+    val website: String?,
+    val phone: String?,
+    val wikipediaUrl: String?,
+    val visitDurationMin: Int?,
+    val popularity: Double,
+    val imageUrl: String?,
+    val isPublished: Boolean,
+)
+
+/** Новая категория. [slug] — постоянный код латиницей, по нему категорию знают места и интересы. */
+@Serializable
+data class CategoryCreate(val slug: String, val name: String, val defaultVisitMin: Int)
+
+@Serializable
+data class CategoryUpdate(val name: String, val defaultVisitMin: Int)
 
 @Serializable
 data class PlacePage(val items: List<Place>, val total: Int)

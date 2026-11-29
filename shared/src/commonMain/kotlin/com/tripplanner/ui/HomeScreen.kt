@@ -74,6 +74,7 @@ fun HomeScreen(
     onCreateTrip: () -> Unit,
     onPlan: () -> Unit,
     onOpenPlace: (String) -> Unit,
+    onManageCatalog: () -> Unit,
 ) {
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
     val tab = HomeTab.entries[tabIndex]
@@ -106,7 +107,7 @@ fun HomeScreen(
             when (tab) {
                 HomeTab.Trips -> TripsTab(onOpenTrip, onCreateTrip, onPlan)
                 HomeTab.Catalog -> CatalogTab(onOpenPlace)
-                HomeTab.Profile -> ProfileTab()
+                HomeTab.Profile -> ProfileTab(onManageCatalog)
             }
         }
     }
@@ -360,7 +361,7 @@ class ProfileViewModel : ViewModel() {
 }
 
 @Composable
-private fun ProfileTab(model: ProfileViewModel = viewModel { ProfileViewModel() }) {
+private fun ProfileTab(onManageCatalog: () -> Unit, model: ProfileViewModel = viewModel { ProfileViewModel() }) {
     val user by model.user.collectAsStateWithLifecycle()
     val sync by model.sync.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -430,6 +431,19 @@ private fun ProfileTab(model: ProfileViewModel = viewModel { ProfileViewModel() 
                         onCheckedChange = { wanted -> if (wanted) requestPermission() else model.setPush(false) },
                         enabled = !model.pushBusy,
                     )
+                }
+            }
+
+            // Раздел видят только те, кому сервер разрешает править каталог.
+            if (current.canEditCatalog) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Каталог", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "Добавление и правка мест и категорий",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedButton(onClick = onManageCatalog) { Text("Управление каталогом") }
                 }
             }
 

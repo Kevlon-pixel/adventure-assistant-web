@@ -44,6 +44,17 @@ data class PlaceRoute(val placeId: String, val tripId: String? = null, val dayIn
 @Serializable
 data object PlanRoute
 
+/** Каталог глазами модератора: вместе со скрытыми местами, с правкой и добавлением. */
+@Serializable
+data object CatalogManageRoute
+
+/** placeId == null — новое место. */
+@Serializable
+data class PlaceEditRoute(val placeId: String? = null)
+
+@Serializable
+data object CategoriesRoute
+
 private val LightColors = lightColorScheme(
     primary = Color(0xFF1F6F5C),
     onPrimary = Color.White,
@@ -121,7 +132,21 @@ private fun MainNavigation() {
                 onCreateTrip = { nav.navigate(TripEditRoute()) },
                 onPlan = { nav.navigate(PlanRoute) },
                 onOpenPlace = { nav.navigate(PlaceRoute(it)) },
+                onManageCatalog = { nav.navigate(CatalogManageRoute) },
             )
+        }
+        composable<CatalogManageRoute> {
+            CatalogManageScreen(
+                onBack = { nav.popBackStack() },
+                onEditPlace = { nav.navigate(PlaceEditRoute(it)) },
+                onCategories = { nav.navigate(CategoriesRoute) },
+            )
+        }
+        composable<PlaceEditRoute> { entry ->
+            PlaceEditScreen(placeId = entry.toRoute<PlaceEditRoute>().placeId, onBack = { nav.popBackStack() })
+        }
+        composable<CategoriesRoute> {
+            CategoriesScreen(onBack = { nav.popBackStack() })
         }
         composable<TripRoute> { entry ->
             val route = entry.toRoute<TripRoute>()

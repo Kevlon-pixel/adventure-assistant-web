@@ -10,7 +10,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import com.tripplanner.data.AppGraph
 import com.tripplanner.data.isLocalPhoto
+import com.tripplanner.model.GeoPoint
+import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlin.time.Clock
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
@@ -82,6 +85,15 @@ fun formatDistance(meters: Double): String =
 fun formatBytes(bytes: Long): String {
     val tenths = (bytes / (1024.0 * 1024.0) * 10).roundToInt().coerceAtLeast(1)
     return if (tenths % 10 == 0 || tenths >= 1000) "${tenths / 10} МБ" else "${tenths / 10},${tenths % 10} МБ"
+}
+
+/** Координаты точки с точностью около метра: «54.70640, 20.51170». */
+fun formatCoordinates(point: GeoPoint): String = "${fixed5(point.lat)}, ${fixed5(point.lon)}"
+
+private fun fixed5(value: Double): String {
+    val scaled = (abs(value) * 100_000).roundToLong()
+    val sign = if (value < 0 && scaled != 0L) "-" else ""
+    return "$sign${scaled / 100_000}.${(scaled % 100_000).toString().padStart(5, '0')}"
 }
 
 /** «3 места», «1 место», «5 мест». */

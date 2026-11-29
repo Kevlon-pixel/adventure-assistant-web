@@ -3,10 +3,14 @@ package com.tripplanner.data
 import com.tripplanner.model.AppJson
 import com.tripplanner.model.AuthResponse
 import com.tripplanner.model.Category
+import com.tripplanner.model.CategoryCreate
+import com.tripplanner.model.CategoryUpdate
 import com.tripplanner.model.City
 import com.tripplanner.model.DeviceRegistration
+import com.tripplanner.model.EditJson
 import com.tripplanner.model.LoginRequest
 import com.tripplanner.model.Place
+import com.tripplanner.model.PlaceDraft
 import com.tripplanner.model.PlacePage
 import com.tripplanner.model.Plan
 import com.tripplanner.model.PlanRequest
@@ -97,6 +101,43 @@ class Api(private val session: SessionStore, private val http: HttpClient = crea
     }
 
     suspend fun place(id: String): Place = call(HttpMethod.Get, "/places/$id", auth = false)
+
+    // --- Управление каталогом (модератор и администратор) ---
+
+    /** Выдача для модератора: вместе с местами, снятыми с публикации. */
+    suspend fun managedPlaces(query: String?, categories: Collection<String>, limit: Int, offset: Int): PlacePage =
+        call(HttpMethod.Get, "/places") {
+            if (!query.isNullOrBlank()) parameter("q", query.trim())
+            if (categories.isNotEmpty()) parameter("categories", categories.joinToString(","))
+            parameter("include_unpublished", true)
+            // По названию: у модератора список — рабочий перечень, а не витрина.
+            parameter("sort", "name")
+            parameter("limit", limit)
+            parameter("offset", offset)
+        }
+
+    /** Карточка для правки: с токеном сервер отдаёт модератору и неопубликованное место. */
+    suspend fun managedPlace(id: String): Place = call(HttpMethod.Get, "/places/$id")
+
+    suspend fun createPlace(draft: PlaceDraft): Place =
+        call(HttpMethod.Post, "/places") { json(EditJson.encodeToJsonElement(PlaceDraft.serializer(), draft)) }
+
+    suspend fun updatePlace(id: String, draft: PlaceDraft): Place =
+        call(HttpMethod.Patch, "/places/$id") { json(EditJson.encodeToJsonElement(PlaceDraft.serializer(), draft)) }
+
+    suspend fun deletePlace(id: String) {
+        call<Unit>(HttpMethod.Delete, "/places/$id")
+    }
+
+    suspend fun createCategory(category: CategoryCreate): Category =
+        call(HttpMethod.Post, "/categories") { json(category) }
+
+    suspend fun updateCategory(id: Int, update: CategoryUpdate): Category =
+        call(HttpMethod.Patch, "/categories/$id") { json(update) }
+
+    suspend fun deleteCategory(id: Int) {
+        call<Unit>(HttpMethod.Delete, "/categories/$id")
+    }
 
     // --- Поездки, маршруты, рекомендации ---
 

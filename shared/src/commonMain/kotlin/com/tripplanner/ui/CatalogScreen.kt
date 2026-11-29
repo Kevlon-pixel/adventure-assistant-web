@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -54,13 +55,14 @@ import com.tripplanner.model.Category
 import com.tripplanner.model.Place
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 
 /**
  * Состояние каталога: поиск, фильтр по категориям, постраничная подгрузка.
  * Используется и на вкладке «Каталог», и при выборе места для поездки.
  */
-class CatalogViewModel : ViewModel() {
+class CatalogViewModel(private val manage: Boolean = false) : ViewModel() {
     private val graph = AppGraph.instance
     private var searchJob: Job? = null
 
@@ -96,10 +98,17 @@ class CatalogViewModel : ViewModel() {
     init {
         loadCategories()
         reload(debounce = false)
+        // Каталог правили (место или категорию) — показанное устарело.
+        viewModelScope.launch {
+            graph.catalog.version.drop(1).collect {
+                loadCategories()
+                reload(debounce = false)
+            }
+        }
     }
 
     private fun loadCategories() {
-        categoriesLoading = true
+        categoriesLoading = categories.isEmpty()
         viewModelScope.launch {
             runCatching { graph.catalog.categories() }.onSuccess { categories = it }
             categoriesLoading = false
@@ -158,7 +167,11 @@ class CatalogViewModel : ViewModel() {
                 attempt++
             }
             try {
-                val page = graph.catalog.search(query, selected, city = null, limit = PAGE_SIZE, offset = offset)
+                val page = if (manage) {
+                    graph.catalog.managedSearch(query, selected, limit = PAGE_SIZE, offset = offset)
+                } else {
+                    graph.catalog.search(query, selected, city = null, limit = PAGE_SIZE, offset = offset)
+                }
                 places = if (offset == 0) page.items else places + page.items
                 total = page.total
             } catch (e: Exception) {
@@ -207,14 +220,20 @@ fun PlacePickerScreen(
     )
 }
 
+/**
+ * @param actions дополнительные кнопки в шапке
+ * @param floatingActionButton кнопка поверх списка — например, «Добавить место» у модератора
+ */
 @Composable
-private fun CatalogScaffold(
+internal fun CatalogScaffold(
     title: String,
     model: CatalogViewModel,
     onOpenPlace: (String) -> Unit,
     navigationIcon: @Composable () -> Unit,
     placeAction: ((Place) -> Unit)?,
     insideTab: Boolean = false,
+    actions: @Composable RowScope.() -> Unit = {},
+    floatingActionButton: @Composable () -> Unit = {},
 ) {
     val snackbar = remember { SnackbarHostState() }
     MessageEffect(model.message, snackbar) { model.message = null }
@@ -232,9 +251,11 @@ private fun CatalogScaffold(
                             Icon(Icons.Default.LocationOn, contentDescription = "Показать на карте")
                         }
                     }
+                    actions()
                 },
             )
         },
+        floatingActionButton = floatingActionButton,
         snackbarHost = { SnackbarHost(snackbar) },
         contentWindowInsets = if (insideTab) TabInsets else ScaffoldDefaults.contentWindowInsets,
     ) { padding ->
@@ -369,7 +390,9 @@ fun PlaceRow(place: Place, categoryName: String?, onClick: () -> Unit, onAdd: ((
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
-            val details = listOfNotNull(categoryName, place.city).joinToString(" · ")
+            // «Скрыто» видит только модератор: обычная выдача таких мест не содержит.
+            val hidden = if (place.isPublished) null else "Скрыто"
+            val details = listOfNotNull(hidden, categoryName, place.city).joinToString(" · ")
             if (details.isNotEmpty()) {
                 Text(
                     details,

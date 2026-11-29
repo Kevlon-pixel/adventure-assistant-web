@@ -2,10 +2,13 @@ package com.tripplanner.data
 
 import com.tripplanner.model.AppJson
 import com.tripplanner.model.Category
+import com.tripplanner.model.CategoryCreate
+import com.tripplanner.model.CategoryUpdate
 import com.tripplanner.model.City
 import com.tripplanner.model.GeoPoint
 import com.tripplanner.model.Pace
 import com.tripplanner.model.Place
+import com.tripplanner.model.PlaceDraft
 import com.tripplanner.model.PlacePage
 import com.tripplanner.model.Plan
 import com.tripplanner.model.PlanRequest
@@ -14,6 +17,9 @@ import com.tripplanner.model.RouteRequest
 import com.tripplanner.model.TravelProfile
 import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
 
@@ -23,6 +29,11 @@ import kotlinx.serialization.builtins.ListSerializer
  */
 class CatalogRepository(private val store: LocalStore, private val api: Api) {
     private val io = Dispatchers.Default
+
+    private val _version = MutableStateFlow(0)
+
+    /** Растёт с каждой правкой каталога: по нему экраны понимают, что выдачу пора перечитать. */
+    val version: StateFlow<Int> = _version.asStateFlow()
 
     /** Справочник категорий; без сети — последняя сохранённая копия. */
     suspend fun categories(): List<Category> =
@@ -51,6 +62,42 @@ class CatalogRepository(private val store: LocalStore, private val api: Api) {
         } catch (e: NetworkException) {
             cached ?: throw e
         }
+    }
+
+    // --- Управление каталогом ---
+
+    /** Выдача для модератора: вместе с неопубликованными местами. В локальный кэш не попадает. */
+    suspend fun managedSearch(query: String?, categories: Collection<String>, limit: Int, offset: Int): PlacePage =
+        api.managedPlaces(query, categories, limit, offset)
+
+    suspend fun managedPlace(id: String): Place = api.managedPlace(id)
+
+    /** Создаёт место (id == null) или сохраняет правку существующего. */
+    suspend fun savePlace(id: String?, draft: PlaceDraft): Place {
+        val saved = if (id == null) api.createPlace(draft) else api.updatePlace(id, draft)
+        // Место могло стоять в поездках — там оно читается из локальной базы.
+        withContext(io) { store.savePlaces(listOf(saved)) }
+        _version.value++
+        return saved
+    }
+
+    suspend fun deletePlace(id: String) {
+        api.deletePlace(id)
+        _version.value++
+    }
+
+    /** Загружает фотографию места и возвращает ссылку на неё относительно адреса сервера. */
+    suspend fun uploadImage(bytes: ByteArray): String = api.uploadImage(bytes)
+
+    suspend fun createCategory(category: CategoryCreate) = changeCategories { api.createCategory(category) }
+
+    suspend fun updateCategory(id: Int, update: CategoryUpdate) = changeCategories { api.updateCategory(id, update) }
+
+    suspend fun deleteCategory(id: Int) = changeCategories { api.deleteCategory(id) }
+
+    private suspend fun changeCategories(change: suspend () -> Unit) {
+        change()
+        _version.value++
     }
 
     /**

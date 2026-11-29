@@ -1,15 +1,26 @@
 package com.tripplanner.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import com.tripplanner.data.MAP_STYLE
+import com.tripplanner.model.GeoPoint
+import kotlinx.coroutines.flow.drop
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.addJsonArray
@@ -145,6 +156,43 @@ fun PlannerMap(
 
     MaplibreMap(modifier = modifier, state = state)
 }
+
+/**
+ * Карта для выбора точки: метка стоит в центре, карта двигается под ней.
+ * Нажатий по карте не нужно — куда указывает метка, там и точка.
+ *
+ * @param start где карта стоит при открытии
+ * @param onMove новое положение метки после сдвига карты
+ */
+@Composable
+fun PointPickerMap(start: GeoPoint, zoom: Double, onMove: (GeoPoint) -> Unit, modifier: Modifier = Modifier) {
+    val state = rememberMapState(
+        baseStyle = BaseStyle.Uri(MAP_STYLE),
+        initialCameraPosition = CameraPosition(
+            center = Position(longitude = start.lon, latitude = start.lat),
+            zoom = zoom,
+        ),
+    )
+    val currentOnMove = rememberUpdatedState(onMove)
+    LaunchedEffect(state) {
+        // Первое значение — положение при открытии, сдвигом оно не считается.
+        snapshotFlow { state.cameraPosition.center }.drop(1).collect { center ->
+            currentOnMove.value(GeoPoint(lat = center.latitude, lon = center.longitude))
+        }
+    }
+    Box(modifier) {
+        MaplibreMap(modifier = Modifier.fillMaxSize(), state = state)
+        // Значок сдвинут вверх на половину высоты: в центр карты смотрит его остриё.
+        Icon(
+            Icons.Default.LocationOn,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.align(Alignment.Center).size(PICKER_PIN_SIZE).offset(y = -PICKER_PIN_SIZE / 2),
+        )
+    }
+}
+
+private val PICKER_PIN_SIZE = 40.dp
 
 private fun markersGeoJson(markers: List<MapMarker>): String = buildJsonObject {
     put("type", "FeatureCollection")
