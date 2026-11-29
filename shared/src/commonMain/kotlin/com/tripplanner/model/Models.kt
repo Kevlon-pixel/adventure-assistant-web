@@ -22,8 +22,12 @@ val AppJson = Json {
  */
 val EditJson = Json(AppJson) { explicitNulls = true }
 
-/** Роли, которым сервер разрешает править каталог. */
-private val CATALOG_EDITOR_ROLES = setOf("moderator", "admin")
+/** Роли пользователей. [code] — как роль называет сервер. */
+enum class UserRole(val code: String, val title: String) {
+    User("user", "Пользователь"),
+    Moderator("moderator", "Модератор"),
+    Admin("admin", "Администратор"),
+}
 
 // --- Пользователь ---
 
@@ -35,8 +39,17 @@ data class User(
     val role: String,
     val interests: List<String> = emptyList(),
 ) {
-    val canEditCatalog: Boolean get() = role in CATALOG_EDITOR_ROLES
+    /** Роль, если приложение её знает: сервер может завести роль, о которой эта сборка не слышала. */
+    val knownRole: UserRole? get() = UserRole.entries.firstOrNull { it.code == role }
+
+    /** Править каталог сервер разрешает модератору и администратору. */
+    val canEditCatalog: Boolean get() = knownRole == UserRole.Moderator || knownRole == UserRole.Admin
+
+    val isAdmin: Boolean get() = knownRole == UserRole.Admin
 }
+
+@Serializable
+data class RoleUpdate(val role: String)
 
 @Serializable
 data class TokenPair(val accessToken: String, val refreshToken: String)

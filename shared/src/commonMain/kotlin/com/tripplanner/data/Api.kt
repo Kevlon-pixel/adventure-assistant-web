@@ -16,6 +16,7 @@ import com.tripplanner.model.Plan
 import com.tripplanner.model.PlanRequest
 import com.tripplanner.model.RefreshRequest
 import com.tripplanner.model.RegisterRequest
+import com.tripplanner.model.RoleUpdate
 import com.tripplanner.model.Route
 import com.tripplanner.model.RouteRequest
 import com.tripplanner.model.SyncRequest
@@ -138,6 +139,17 @@ class Api(private val session: SessionStore, private val http: HttpClient = crea
     suspend fun deleteCategory(id: Int) {
         call<Unit>(HttpMethod.Delete, "/categories/$id")
     }
+
+    // --- Администрирование ---
+
+    suspend fun users(query: String?, limit: Int, offset: Int): List<User> = call(HttpMethod.Get, "/admin/users") {
+        if (!query.isNullOrBlank()) parameter("q", query.trim())
+        parameter("limit", limit)
+        parameter("offset", offset)
+    }
+
+    suspend fun setRole(userId: String, role: String): User =
+        call(HttpMethod.Patch, "/admin/users/$userId/role") { json(RoleUpdate(role)) }
 
     // --- Поездки, маршруты, рекомендации ---
 

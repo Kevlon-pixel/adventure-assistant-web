@@ -53,16 +53,14 @@ import kotlinx.coroutines.launch
 fun CatalogManageScreen(
     onBack: () -> Unit,
     onEditPlace: (String?) -> Unit,
-    onCategories: () -> Unit,
     model: CatalogViewModel = viewModel(key = "manage") { CatalogViewModel(manage = true) },
 ) {
     CatalogScaffold(
-        title = "Правка каталога",
+        title = "Места каталога",
         model = model,
         onOpenPlace = onEditPlace,
         navigationIcon = { BackButton(onBack) },
         placeAction = null,
-        actions = { TextButton(onClick = onCategories) { Text("Категории") } },
         floatingActionButton = {
             ExtendedFloatingActionButton(
                 onClick = { onEditPlace(null) },

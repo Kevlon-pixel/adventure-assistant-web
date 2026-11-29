@@ -74,7 +74,8 @@ fun HomeScreen(
     onCreateTrip: () -> Unit,
     onPlan: () -> Unit,
     onOpenPlace: (String) -> Unit,
-    onManageCatalog: () -> Unit,
+    onModeratorPanel: () -> Unit,
+    onAdminPanel: () -> Unit,
 ) {
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
     val tab = HomeTab.entries[tabIndex]
@@ -107,7 +108,7 @@ fun HomeScreen(
             when (tab) {
                 HomeTab.Trips -> TripsTab(onOpenTrip, onCreateTrip, onPlan)
                 HomeTab.Catalog -> CatalogTab(onOpenPlace)
-                HomeTab.Profile -> ProfileTab(onManageCatalog)
+                HomeTab.Profile -> ProfileTab(onModeratorPanel, onAdminPanel)
             }
         }
     }
@@ -361,7 +362,11 @@ class ProfileViewModel : ViewModel() {
 }
 
 @Composable
-private fun ProfileTab(onManageCatalog: () -> Unit, model: ProfileViewModel = viewModel { ProfileViewModel() }) {
+private fun ProfileTab(
+    onModeratorPanel: () -> Unit,
+    onAdminPanel: () -> Unit,
+    model: ProfileViewModel = viewModel { ProfileViewModel() },
+) {
     val user by model.user.collectAsStateWithLifecycle()
     val sync by model.sync.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -434,16 +439,22 @@ private fun ProfileTab(onManageCatalog: () -> Unit, model: ProfileViewModel = vi
                 }
             }
 
-            // Раздел видят только те, кому сервер разрешает править каталог.
+            // Раздел видят только те, кому роль даёт права: модератор — свою панель,
+            // администратор — обе.
             if (current.canEditCatalog) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Каталог", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "Добавление и правка мест и категорий",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedButton(onClick = onManageCatalog) { Text("Управление каталогом") }
+                    Text("Управление", style = MaterialTheme.typography.titleMedium)
+                    current.knownRole?.let { role ->
+                        Text(
+                            "Ваша роль: ${role.title.lowercase()}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    OutlinedButton(onClick = onModeratorPanel) { Text("Панель модератора") }
+                    if (current.isAdmin) {
+                        OutlinedButton(onClick = onAdminPanel) { Text("Панель администратора") }
+                    }
                 }
             }
 

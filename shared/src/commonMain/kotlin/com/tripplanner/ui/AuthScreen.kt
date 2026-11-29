@@ -18,8 +18,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -30,6 +32,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tripplanner.data.AppGraph
+import com.tripplanner.data.serverTitle
 import com.tripplanner.data.userMessage
 import kotlinx.coroutines.launch
 
@@ -50,6 +53,21 @@ class AuthViewModel : ViewModel() {
     val canSubmit: Boolean
         get() = !loading && email.isNotBlank() && password.length >= MIN_PASSWORD &&
             (!registering || displayName.isNotBlank())
+
+    /**
+     * Экран входа показан заново — после выхода из аккаунта или смены сервера. Модель экрана
+     * живёт дольше него самого, поэтому прежние почта, пароль и адрес сервера убираются:
+     * адрес за это время мог смениться, а чужой пароль в полях оставаться не должен.
+     */
+    fun onShown() {
+        registering = false
+        email = ""
+        password = ""
+        displayName = ""
+        error = null
+        showServer = false
+        serverUrl = graph.session.serverUrl
+    }
 
     fun submit() {
         if (!canSubmit) return
@@ -78,6 +96,15 @@ class AuthViewModel : ViewModel() {
 
 @Composable
 fun AuthScreen(model: AuthViewModel = viewModel { AuthViewModel() }) {
+    // Признак переживает поворот экрана, но не уход с экрана входа: при повороте уже
+    // введённое не сбрасывается, а после выхода из аккаунта форма начинается заново.
+    var shown by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        if (!shown) {
+            model.onShown()
+            shown = true
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -152,7 +179,8 @@ fun AuthScreen(model: AuthViewModel = viewModel { AuthViewModel() }) {
         }
         if (!model.showServer) {
             TextButton(onClick = { model.showServer = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("Адрес сервера")
+                // Виден сервер, на который пойдёт вход: после смены окружения это важно.
+                Text("Сервер: ${serverTitle(model.serverUrl)}")
             }
         }
     }

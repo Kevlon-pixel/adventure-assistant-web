@@ -28,6 +28,7 @@ class AppGraph {
     val catalog = CatalogRepository(store, api)
     val push = PushRepository(api, session)
     val auth = AuthRepository(session, api, store, sync, photos, push)
+    val admin = AdminRepository(api, session)
     val offlineMaps = OfflineMaps()
 
     init {
@@ -73,12 +74,23 @@ class AuthRepository(
         session.saveUser(api.me())
     }
 
-    suspend fun logout() {
+    suspend fun logout() = endSession(nextServer = null)
+
+    /**
+     * Переводит приложение на другой сервер. У каждого сервера свои пользователи и
+     * поездки, поэтому это выход из аккаунта: дальше — вход уже на новом сервере.
+     */
+    suspend fun switchServer(url: String) = endSession(nextServer = url)
+
+    private suspend fun endSession(nextServer: String?) {
         // Несинхронизированные правки пробуем отправить, пока токен ещё действует.
         sync.syncNow()
         // Пока токен доступа ещё действует, просим сервер не слать сюда напоминания.
         push.unregister()
         wipeUserData()
+        // Адрес меняется до очистки сессии: экран входа появляется сразу после неё
+        // и должен увидеть уже новый сервер.
+        if (nextServer != null) session.serverUrl = nextServer
         session.clear()
     }
 

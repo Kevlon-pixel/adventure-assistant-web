@@ -104,6 +104,39 @@ kotlin {
     }
 }
 
+// Список серверов-окружений зашивается в сборку. Источник — переменная окружения
+// PLANNER_ENVIRONMENTS (в пайплайнах её наполняет секрет репозитория), а без неё — файл
+// environments.txt в корне проекта, которого нет в git. Формат: «Название=адрес» построчно.
+val environmentsSource = providers.environmentVariable("PLANNER_ENVIRONMENTS")
+    .orElse(providers.fileContents(rootProject.layout.projectDirectory.file("environments.txt")).asText)
+    .orElse("")
+
+val generateEnvironments by tasks.registering {
+    val raw = environmentsSource
+    val output = layout.buildDirectory.dir("generated/environments/kotlin")
+    inputs.property("environments", raw)
+    outputs.dir(output)
+    doLast {
+        val literal = raw.get()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("$", "\\$")
+            .replace("\r", "")
+            .replace("\n", "\\n")
+        val file = output.get().file("com/tripplanner/data/BuildEnvironments.kt").asFile
+        file.parentFile.mkdirs()
+        file.writeText(
+            "package com.tripplanner.data\n\n" +
+                "// Файл создаётся при сборке задачей generateEnvironments, править его незачем.\n" +
+                "internal const val BUILD_ENVIRONMENTS: String = \"$literal\"\n",
+        )
+    }
+}
+
+kotlin.sourceSets.commonMain {
+    kotlin.srcDir(generateEnvironments)
+}
+
 sqldelight {
     databases {
         create("AppDatabase") {

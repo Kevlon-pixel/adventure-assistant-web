@@ -44,6 +44,17 @@ data class PlaceRoute(val placeId: String, val tripId: String? = null, val dayIn
 @Serializable
 data object PlanRoute
 
+/** Разделы модератора: места каталога и категории. */
+@Serializable
+data object ModeratorRoute
+
+/** Разделы администратора: пользователи и роли, выбор окружения. */
+@Serializable
+data object AdminRoute
+
+@Serializable
+data object UsersRoute
+
 /** Каталог глазами модератора: вместе со скрытыми местами, с правкой и добавлением. */
 @Serializable
 data object CatalogManageRoute
@@ -114,8 +125,12 @@ fun App() {
             if (user == null) {
                 AuthScreen()
             } else {
-                // При каждом входе в приложение подтягиваем изменения с других устройств.
-                LaunchedEffect(user?.id) { graph.sync.requestSync() }
+                // При каждом входе в приложение подтягиваем изменения с других устройств
+                // и профиль: роль могли выдать, пока приложение было закрыто.
+                LaunchedEffect(user?.id) {
+                    graph.sync.requestSync()
+                    runCatching { graph.auth.refreshProfile() }
+                }
                 MainNavigation()
             }
         }
@@ -132,14 +147,27 @@ private fun MainNavigation() {
                 onCreateTrip = { nav.navigate(TripEditRoute()) },
                 onPlan = { nav.navigate(PlanRoute) },
                 onOpenPlace = { nav.navigate(PlaceRoute(it)) },
-                onManageCatalog = { nav.navigate(CatalogManageRoute) },
+                onModeratorPanel = { nav.navigate(ModeratorRoute) },
+                onAdminPanel = { nav.navigate(AdminRoute) },
             )
+        }
+        composable<ModeratorRoute> {
+            ModeratorPanelScreen(
+                onBack = { nav.popBackStack() },
+                onPlaces = { nav.navigate(CatalogManageRoute) },
+                onCategories = { nav.navigate(CategoriesRoute) },
+            )
+        }
+        composable<AdminRoute> {
+            AdminPanelScreen(onBack = { nav.popBackStack() }, onUsers = { nav.navigate(UsersRoute) })
+        }
+        composable<UsersRoute> {
+            UsersScreen(onBack = { nav.popBackStack() })
         }
         composable<CatalogManageRoute> {
             CatalogManageScreen(
                 onBack = { nav.popBackStack() },
                 onEditPlace = { nav.navigate(PlaceEditRoute(it)) },
-                onCategories = { nav.navigate(CategoriesRoute) },
             )
         }
         composable<PlaceEditRoute> { entry ->
