@@ -9,6 +9,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import com.tripplanner.data.AppGraph
+import com.tripplanner.data.isLocalPhoto
 import kotlin.math.roundToInt
 import kotlin.time.Clock
 import kotlinx.datetime.DateTimeUnit
@@ -92,8 +93,12 @@ fun placesCount(count: Int): String {
  * Ссылки на загруженные фотографии сервер отдаёт относительными (/media/...),
  * а на внешние (Викисклад) — полными. Относительные дополняются адресом сервера.
  */
-fun resolveImageUrl(url: String): String =
-    if (url.startsWith("/")) AppGraph.instance.session.serverUrl + url else url
+fun resolveImageUrl(url: String): String = when {
+    // Снимок, ещё не загруженный на сервер, показывается из файла на устройстве.
+    isLocalPhoto(url) -> AppGraph.instance.photos.displayUrl(url)
+    url.startsWith("/") -> AppGraph.instance.session.serverUrl + url
+    else -> url
+}
 
 /**
  * Адрес уменьшенной картинки для списков. Викисклад отдаёт изображение нужной ширины

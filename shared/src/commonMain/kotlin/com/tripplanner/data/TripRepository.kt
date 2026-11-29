@@ -21,7 +21,11 @@ import kotlinx.datetime.daysUntil
  * Поездки пользователя. Все операции работают с локальной базой — поэтому приложение
  * одинаково ведёт себя с сетью и без неё; отправкой на сервер занимается [SyncManager].
  */
-class TripRepository(private val store: LocalStore, private val sync: SyncManager) {
+class TripRepository(
+    private val store: LocalStore,
+    private val sync: SyncManager,
+    private val photos: PhotoStore,
+) {
     private val q = store.queries
     private val io = Dispatchers.Default
 
@@ -110,12 +114,29 @@ class TripRepository(private val store: LocalStore, private val sync: SyncManage
         trip.id
     }
 
-    suspend fun deleteTrip(id: String) = write {
-        val trip = q.selectTrip(id).executeAsOneOrNull()?.toModel() ?: return@write
-        val now = nowIso()
-        // Достаточно пометить удалённой саму поездку: её пункты и заметки сервер и другие
-        // устройства перестают показывать вместе с ней.
-        store.upsert(trip.copy(deletedAt = now, updatedAt = now), dirty = true)
+    suspend fun deleteTrip(id: String) {
+        val localPhotos = write {
+            val trip = q.selectTrip(id).executeAsOneOrNull()?.toModel() ?: return@write emptyList()
+            val now = nowIso()
+            // Достаточно пометить удалённой саму поездку: её пункты и заметки сервер и другие
+            // устройства перестают показывать вместе с ней.
+            val orphaned = mutableListOf<String>()
+            q.transaction {
+                store.upsert(trip.copy(deletedAt = now, updatedAt = now), dirty = true)
+                // Ещё не загруженные фото заметок этой поездки больше не нужны: ссылки на них
+                // убираются, чтобы синхронизация не пыталась отправить удалённые файлы.
+                for (row in q.selectNotes(id).executeAsList()) {
+                    val note = row.toModel()
+                    val local = note.photos.filter(::isLocalPhoto)
+                    if (local.isNotEmpty()) {
+                        orphaned += local
+                        store.upsert(note.copy(photos = note.photos - local.toSet()), dirty = row.dirty == 1L)
+                    }
+                }
+            }
+            orphaned
+        }
+        deleteLocalPhotos(localPhotos)
     }
 
     // --- Пункты расписания ---
@@ -177,18 +198,43 @@ class TripRepository(private val store: LocalStore, private val sync: SyncManage
 
     // --- Заметки ---
 
-    suspend fun saveNote(id: String?, tripId: String, text: String) = write {
-        val existing = id?.let { q.selectNote(it).executeAsOneOrNull()?.toModel() }
-        val now = nowIso()
-        val note = existing?.copy(text = text.trim(), updatedAt = now)
-            ?: TripNote(id = newId(), tripId = tripId, text = text.trim(), createdAt = now, updatedAt = now)
-        store.upsert(note, dirty = true)
+    /**
+     * Создаёт заметку (id == null) или обновляет существующую.
+     *
+     * @param photos все фотографии заметки по порядку: и уже загруженные на сервер,
+     *   и только что выбранные (локальные ссылки из [PhotoStore])
+     */
+    suspend fun saveNote(id: String?, tripId: String, text: String, photos: List<String> = emptyList()) {
+        val removed = write {
+            val existing = id?.let { q.selectNote(it).executeAsOneOrNull()?.toModel() }
+            val now = nowIso()
+            val note = existing?.copy(text = text.trim(), photos = photos, updatedAt = now)
+                ?: TripNote(
+                    id = newId(),
+                    tripId = tripId,
+                    text = text.trim(),
+                    photos = photos,
+                    createdAt = now,
+                    updatedAt = now,
+                )
+            store.upsert(note, dirty = true)
+            existing?.photos.orEmpty() - photos.toSet()
+        }
+        deleteLocalPhotos(removed)
     }
 
-    suspend fun deleteNote(id: String) = write {
-        val note = q.selectNote(id).executeAsOneOrNull()?.toModel() ?: return@write
-        val now = nowIso()
-        store.upsert(note.copy(deletedAt = now, updatedAt = now), dirty = true)
+    suspend fun deleteNote(id: String) {
+        val removed = write {
+            val note = q.selectNote(id).executeAsOneOrNull()?.toModel() ?: return@write emptyList()
+            val now = nowIso()
+            // На сервер уходит метка удаления; ссылок на файлы устройства в ней быть не должно.
+            store.upsert(
+                note.copy(photos = note.photos.filterNot(::isLocalPhoto), deletedAt = now, updatedAt = now),
+                dirty = true,
+            )
+            note.photos
+        }
+        deleteLocalPhotos(removed)
     }
 
     // --- Рекомендации ---
@@ -231,6 +277,11 @@ class TripRepository(private val store: LocalStore, private val sync: SyncManage
 
     private fun nextPosition(tripId: String, dayIndex: Int): Int =
         (q.selectItemsOfDay(tripId, dayIndex.toLong()).executeAsList().maxOfOrNull { it.position } ?: -1).toInt() + 1
+
+    /** Стирает с устройства файлы фотографий, которые ещё не были загружены на сервер. */
+    private suspend fun deleteLocalPhotos(refs: Collection<String>) {
+        for (ref in refs) if (isLocalPhoto(ref)) photos.delete(ref)
+    }
 
     /** Выполняет правку вне главного потока и ставит синхронизацию в очередь. */
     private suspend fun <T> write(block: () -> T): T {

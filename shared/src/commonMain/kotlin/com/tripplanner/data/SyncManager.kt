@@ -33,6 +33,7 @@ class SyncManager(
     private val store: LocalStore,
     private val api: Api,
     private val session: SessionStore,
+    private val photos: PhotoStore,
     scope: CoroutineScope,
 ) {
     private val _state = MutableStateFlow(SyncState(lastSuccessAt = store.value(KEY_LAST_SUCCESS)))
@@ -65,6 +66,7 @@ class SyncManager(
                 // Если правок больше, чем помещается в один запрос, повторяем, пока не уйдут все.
                 var rounds = 0
                 do {
+                    uploadPendingPhotos()
                     val request = collectChanges()
                     val response = api.sync(request)
                     apply(request, response)
@@ -90,8 +92,48 @@ class SyncManager(
             cursor = store.value(KEY_CURSOR)?.toLongOrNull() ?: 0,
             trips = q.dirtyTrips(BATCH_SIZE).executeAsList().map { it.toModel() },
             items = q.dirtyItems(BATCH_SIZE).executeAsList().map { it.toModel() },
-            notes = q.dirtyNotes(BATCH_SIZE).executeAsList().map { it.toModel() },
+            // Заметка со ссылкой на файл устройства на сервер не уходит: другим устройствам
+            // такая ссылка ничего не скажет. Она дождётся загрузки фото в следующем круге.
+            notes = q.dirtyNotes(BATCH_SIZE).executeAsList().map { it.toModel() }
+                .filter { note -> note.photos.none(::isLocalPhoto) },
         )
+    }
+
+    /**
+     * Загружает на сервер фотографии изменённых заметок и подменяет локальные ссылки серверными.
+     *
+     * Каждое фото обрабатывается отдельно: если связь оборвётся посередине, уже загруженные
+     * снимки остаются загруженными. Сбой сети прерывает синхронизацию целиком — заметка уйдёт
+     * в следующий раз вместе с оставшимися фото.
+     */
+    private suspend fun uploadPendingPhotos() {
+        val pending = store.queries.dirtyNotes(BATCH_SIZE).executeAsList()
+            .map { it.toModel() }
+            .filter { it.deletedAt == null }
+            .flatMap { note -> note.photos.filter(::isLocalPhoto).map { ref -> note.id to ref } }
+
+        for ((noteId, ref) in pending) {
+            val bytes = photos.read(ref)
+            // null — снимок не получится загрузить никогда: файл пропал либо сервер его
+            // не принимает (слишком большой, не изображение). Такая ссылка из заметки убирается.
+            val uploaded: String? = if (bytes == null) {
+                null
+            } else {
+                try {
+                    api.uploadImage(bytes)
+                } catch (e: ApiException) {
+                    if (e.status == STATUS_TOO_LARGE || e.status == STATUS_UNSUPPORTED) null else throw e
+                }
+            }
+            store.queries.transaction {
+                // Заметку читаем заново: пока шла загрузка, пользователь мог её изменить.
+                val current = store.queries.selectNote(noteId).executeAsOneOrNull()?.toModel() ?: return@transaction
+                if (ref !in current.photos) return@transaction
+                val replaced = current.photos.mapNotNull { if (it == ref) uploaded else it }
+                store.upsert(current.copy(photos = replaced, updatedAt = nowIso()), dirty = true)
+            }
+            photos.delete(ref)
+        }
     }
 
     private fun hasMoreChanges(): Boolean {
@@ -151,5 +193,7 @@ class SyncManager(
         const val DEBOUNCE_MS = 800L
         const val BATCH_SIZE = 400L
         const val MAX_ROUNDS = 10
+        const val STATUS_TOO_LARGE = 413
+        const val STATUS_UNSUPPORTED = 415
     }
 }

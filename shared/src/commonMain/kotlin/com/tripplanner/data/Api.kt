@@ -16,6 +16,7 @@ import com.tripplanner.model.RouteRequest
 import com.tripplanner.model.SyncRequest
 import com.tripplanner.model.SyncResponse
 import com.tripplanner.model.TokenPair
+import com.tripplanner.model.UploadResponse
 import com.tripplanner.model.User
 import com.tripplanner.model.UserUpdate
 import io.ktor.client.HttpClient
@@ -27,12 +28,16 @@ import io.ktor.client.plugins.UserAgent
 import io.ktor.client.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.client.request.HttpRequestBuilder
 import io.ktor.client.request.bearerAuth
+import io.ktor.client.request.forms.MultiPartFormDataContent
+import io.ktor.client.request.forms.formData
 import io.ktor.client.request.parameter
 import io.ktor.client.request.request
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.HttpResponse
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
+import io.ktor.http.Headers
+import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
@@ -100,6 +105,24 @@ class Api(private val session: SessionStore, private val http: HttpClient = crea
 
     suspend fun plan(request: PlanRequest): Plan =
         call(HttpMethod.Post, "/recommendations/plan") { json(request) }
+
+    /** Загружает снимок в формате JPEG и возвращает ссылку на него относительно адреса сервера. */
+    suspend fun uploadImage(bytes: ByteArray): String = call<UploadResponse>(HttpMethod.Post, "/uploads/images") {
+        setBody(
+            MultiPartFormDataContent(
+                formData {
+                    append(
+                        "file",
+                        bytes,
+                        Headers.build {
+                            append(HttpHeaders.ContentType, "image/jpeg")
+                            append(HttpHeaders.ContentDisposition, "filename=\"photo.jpg\"")
+                        },
+                    )
+                },
+            ),
+        )
+    }.url
 
     // --- Внутреннее ---
 

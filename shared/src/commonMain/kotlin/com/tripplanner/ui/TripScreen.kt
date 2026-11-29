@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -41,6 +42,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -65,6 +68,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tripplanner.data.AppGraph
+import com.tripplanner.data.MAX_NOTE_PHOTOS
+import com.tripplanner.data.compressPhoto
 import com.tripplanner.data.userMessage
 import com.tripplanner.model.GeoPoint
 import com.tripplanner.model.PlannedItem
@@ -72,6 +77,8 @@ import com.tripplanner.model.Route
 import com.tripplanner.model.TravelProfile
 import com.tripplanner.model.Trip
 import com.tripplanner.model.TripNote
+import io.github.vinceglb.filekit.PlatformFile
+import io.github.vinceglb.filekit.delete
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -161,7 +168,58 @@ class TripViewModel(private val tripId: String) : ViewModel() {
     fun setItemTime(item: PlannedItem, time: String?) =
         edit { graph.trips.setItemSchedule(item.item.id, time, item.item.durationMin) }
 
-    fun saveNote(id: String?, text: String) = edit { graph.trips.saveNote(id, tripId, text) }
+    // --- Заметки и фотографии ---
+
+    /** Фотографии, прикреплённые к ещё не отправленной новой заметке. */
+    var draftPhotos by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** true, пока выбранные снимки сжимаются и сохраняются на устройстве. */
+    var importingPhotos by mutableStateOf(false)
+        private set
+    var message by mutableStateOf<String?>(null)
+
+    /**
+     * Готовит выбранные снимки: сжимает, сохраняет в хранилище приложения и передаёт ссылки.
+     *
+     * @param temporary исходные файлы временные (снимок с камеры) — после обработки удаляются
+     */
+    fun importPhotos(files: List<PlatformFile>, temporary: Boolean, onImported: (List<String>) -> Unit) {
+        viewModelScope.launch {
+            importingPhotos = true
+            val refs = files.mapNotNull { file ->
+                runCatching { graph.photos.save(compressPhoto(file)) }.getOrNull().also {
+                    if (temporary) runCatching { file.delete(mustExist = false) }
+                }
+            }
+            importingPhotos = false
+            if (refs.size < files.size) message = "Не удалось добавить часть фотографий"
+            onImported(refs)
+        }
+    }
+
+    fun addDraftPhotos(refs: List<String>) {
+        draftPhotos = (draftPhotos + refs).take(MAX_NOTE_PHOTOS)
+        discardPhotos(refs - draftPhotos.toSet())
+    }
+
+    fun removeDraftPhoto(ref: String) {
+        draftPhotos = draftPhotos - ref
+        discardPhotos(listOf(ref))
+    }
+
+    /** Стирает с устройства снимки, которые так и не вошли ни в одну заметку. */
+    fun discardPhotos(refs: List<String>) = edit { refs.forEach { graph.photos.delete(it) } }
+
+    /** Сохраняет новую заметку из черновика вместе с прикреплёнными к нему фотографиями. */
+    fun sendDraft(text: String) {
+        val photos = draftPhotos
+        draftPhotos = emptyList()
+        saveNote(null, text, photos)
+    }
+
+    fun saveNote(id: String?, text: String, photos: List<String>) =
+        edit { graph.trips.saveNote(id, tripId, text, photos) }
 
     fun deleteNote(id: String) = edit { graph.trips.deleteNote(id) }
 
@@ -199,7 +257,11 @@ fun TripScreen(
         if (tripState is TripViewModel.TripState.Missing) onBack()
     }
 
+    val snackbar = remember { SnackbarHostState() }
+    MessageEffect(model.message, snackbar) { model.message = null }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
                 title = { Text(trip?.title.orEmpty(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -257,7 +319,7 @@ fun TripScreen(
                     onProfile = { model.profile.value = it },
                     onOpenPlace = onOpenPlace,
                 )
-                TripTab.Notes -> NotesTab(notes, onSave = model::saveNote, onDelete = model::deleteNote)
+                TripTab.Notes -> NotesTab(notes, model)
             }
         }
     }
@@ -600,9 +662,10 @@ private fun MapTab(
 // --- Заметки ---
 
 @Composable
-private fun NotesTab(notes: List<TripNote>?, onSave: (id: String?, text: String) -> Unit, onDelete: (String) -> Unit) {
+private fun NotesTab(notes: List<TripNote>?, model: TripViewModel) {
     var draft by rememberSaveable { mutableStateOf("") }
     var editing by remember { mutableStateOf<TripNote?>(null) }
+    var viewing by remember { mutableStateOf<String?>(null) }
 
     Column(Modifier.fillMaxSize().imePadding()) {
         LazyColumn(
@@ -627,24 +690,33 @@ private fun NotesTab(notes: List<TripNote>?, onSave: (id: String?, text: String)
                 }
             }
             items(notes.orEmpty(), key = { it.id }) { note ->
-                Card(Modifier.fillMaxWidth()) {
-                    Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.Top) {
-                        Text(note.text, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
-                        IconButton(onClick = { editing = note }) {
-                            Icon(Icons.Default.Edit, contentDescription = "Изменить заметку")
-                        }
-                        IconButton(onClick = { onDelete(note.id) }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Удалить заметку")
-                        }
-                    }
-                }
+                NoteCard(
+                    note = note,
+                    onEdit = { editing = note },
+                    onDelete = { model.deleteNote(note.id) },
+                    onPhoto = { viewing = it },
+                )
             }
         }
+
+        // Новая заметка: прикреплённые снимки, затем кнопки фото, текст и отправка.
+        if (model.draftPhotos.isNotEmpty() || (model.importingPhotos && editing == null)) {
+            PhotoStrip(
+                photos = model.draftPhotos,
+                size = 64.dp,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                onClick = { viewing = it },
+                onRemove = model::removeDraftPhoto,
+                loading = model.importingPhotos,
+            )
+        }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            PhotoButtons(enabled = !model.importingPhotos && model.draftPhotos.size < MAX_NOTE_PHOTOS) { files, fromCamera ->
+                model.importPhotos(files, temporary = fromCamera, onImported = model::addDraftPhotos)
+            }
             OutlinedTextField(
                 value = draft,
                 onValueChange = { draft = it },
@@ -654,10 +726,11 @@ private fun NotesTab(notes: List<TripNote>?, onSave: (id: String?, text: String)
             )
             IconButton(
                 onClick = {
-                    onSave(null, draft)
+                    model.sendDraft(draft)
                     draft = ""
                 },
-                enabled = draft.isNotBlank(),
+                // Заметка может состоять из одних фотографий.
+                enabled = !model.importingPhotos && (draft.isNotBlank() || model.draftPhotos.isNotEmpty()),
             ) {
                 Icon(Icons.Default.Add, contentDescription = "Добавить заметку")
             }
@@ -665,21 +738,93 @@ private fun NotesTab(notes: List<TripNote>?, onSave: (id: String?, text: String)
     }
 
     editing?.let { note ->
-        var text by remember(note.id) { mutableStateOf(note.text) }
-        AlertDialog(
-            onDismissRequest = { editing = null },
-            title = { Text("Заметка") },
-            text = { OutlinedTextField(value = text, onValueChange = { text = it }, minLines = 3) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onSave(note.id, text)
-                        editing = null
-                    },
-                    enabled = text.isNotBlank(),
-                ) { Text("Сохранить") }
-            },
-            dismissButton = { TextButton(onClick = { editing = null }) { Text("Отмена") } },
-        )
+        NoteEditDialog(note, model, onViewPhoto = { viewing = it }, onClose = { editing = null })
     }
+    viewing?.let { photo -> PhotoViewer(photo, onDismiss = { viewing = null }) }
+}
+
+@Composable
+private fun NoteCard(note: TripNote, onEdit: () -> Unit, onDelete: () -> Unit, onPhoto: (String) -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(bottom = if (note.photos.isNotEmpty()) 12.dp else 0.dp)) {
+            Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.Top) {
+                // У заметки из одних фотографий текста нет — место под него не занимается.
+                if (note.text.isNotBlank()) {
+                    Text(note.text, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                IconButton(onClick = onEdit) {
+                    Icon(Icons.Default.Edit, contentDescription = "Изменить заметку")
+                }
+                IconButton(onClick = onDelete) {
+                    Icon(Icons.Default.Delete, contentDescription = "Удалить заметку")
+                }
+            }
+            if (note.photos.isNotEmpty()) {
+                PhotoStrip(
+                    photos = note.photos,
+                    size = 96.dp,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    onClick = onPhoto,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteEditDialog(note: TripNote, model: TripViewModel, onViewPhoto: (String) -> Unit, onClose: () -> Unit) {
+    var text by remember(note.id) { mutableStateOf(note.text) }
+    var photos by remember(note.id) { mutableStateOf(note.photos) }
+
+    // Снимки, добавленные в этом окне и ещё не принадлежащие заметке: если от них
+    // отказались, их файлы нужно стереть.
+    fun isNew(photo: String) = photo !in note.photos
+
+    fun cancel() {
+        model.discardPhotos(photos.filter(::isNew))
+        onClose()
+    }
+
+    AlertDialog(
+        onDismissRequest = ::cancel,
+        title = { Text("Заметка") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(value = text, onValueChange = { text = it }, minLines = 3)
+                if (photos.isNotEmpty() || model.importingPhotos) {
+                    PhotoStrip(
+                        photos = photos,
+                        size = 64.dp,
+                        onClick = onViewPhoto,
+                        onRemove = { photo ->
+                            photos = photos - photo
+                            if (isNew(photo)) model.discardPhotos(listOf(photo))
+                        },
+                        loading = model.importingPhotos,
+                    )
+                }
+                Row {
+                    PhotoButtons(enabled = !model.importingPhotos && photos.size < MAX_NOTE_PHOTOS) { files, fromCamera ->
+                        model.importPhotos(files, temporary = fromCamera) { added ->
+                            val kept = added.take(MAX_NOTE_PHOTOS - photos.size)
+                            photos = photos + kept
+                            model.discardPhotos(added - kept.toSet())
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    model.saveNote(note.id, text, photos)
+                    onClose()
+                },
+                enabled = !model.importingPhotos && (text.isNotBlank() || photos.isNotEmpty()),
+            ) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = ::cancel) { Text("Отмена") } },
+    )
 }

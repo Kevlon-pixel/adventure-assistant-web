@@ -19,10 +19,11 @@ class AppGraph {
     val session = SessionStore()
     val store = LocalStore(createSqlDriver())
     val api = Api(session)
-    val sync = SyncManager(store, api, session, scope)
-    val trips = TripRepository(store, sync)
+    val photos: PhotoStore = FilePhotoStore()
+    val sync = SyncManager(store, api, session, photos, scope)
+    val trips = TripRepository(store, sync, photos)
     val catalog = CatalogRepository(store, api)
-    val auth = AuthRepository(session, api, store, sync)
+    val auth = AuthRepository(session, api, store, sync, photos)
 
     companion object {
         val instance: AppGraph by lazy { AppGraph() }
@@ -34,6 +35,7 @@ class AuthRepository(
     private val api: Api,
     private val store: LocalStore,
     private val sync: SyncManager,
+    private val photos: PhotoStore,
 ) {
     suspend fun login(email: String, password: String) {
         val response = api.login(email.trim(), password)
@@ -57,15 +59,21 @@ class AuthRepository(
     suspend fun logout() {
         // Несинхронизированные правки пробуем отправить, пока токен ещё действует.
         sync.syncNow()
-        withContext(Dispatchers.Default) { store.wipeUserData() }
+        wipeUserData()
         session.clear()
     }
 
     private suspend fun startSession(user: User, tokens: com.tripplanner.model.TokenPair) {
         // На устройстве могли остаться поездки предыдущего аккаунта.
-        withContext(Dispatchers.Default) { store.wipeUserData() }
+        wipeUserData()
         session.saveTokens(tokens)
         session.saveUser(user)
         sync.requestSync()
+    }
+
+    /** Стирает личные данные: поездки и ещё не загруженные фотографии. */
+    private suspend fun wipeUserData() {
+        withContext(Dispatchers.Default) { store.wipeUserData() }
+        photos.clear()
     }
 }

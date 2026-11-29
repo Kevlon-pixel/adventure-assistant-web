@@ -150,6 +150,10 @@ data class PlannedItem(val item: TripItem, val place: Place?) {
     val lon: Double? get() = place?.lon ?: item.customLon
 }
 
+/** Ответ сервера на загрузку изображения: ссылка относительно адреса сервера. */
+@Serializable
+data class UploadResponse(val url: String)
+
 // --- Маршруты и рекомендации ---
 
 @Serializable
