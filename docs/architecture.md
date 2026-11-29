@@ -63,7 +63,7 @@ shared/src/commonMain/
 │   │   ├── LocalStore.kt       обёртка над локальной базой
 │   │   ├── SyncManager.kt      синхронизация поездок
 │   │   ├── TripRepository.kt   поездки, пункты, заметки
-│   │   ├── CatalogRepository.kt каталог, маршруты, подбор плана
+│   │   ├── CatalogRepository.kt каталог и управление им, маршруты, подбор плана
 │   │   ├── OfflineMaps.kt      карты поездок для работы без сети
 │   │   └── AppGraph.kt         сборка всех объектов, вход и выход
 │   └── ui/                     экраны и их модели состояния
