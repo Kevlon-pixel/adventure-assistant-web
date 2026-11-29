@@ -1,0 +1,315 @@
+package com.tripplanner
+
+import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
+import com.russhwolf.settings.MapSettings
+import com.tripplanner.data.Api
+import com.tripplanner.data.LocalStore
+import com.tripplanner.data.SessionStore
+import com.tripplanner.data.SyncManager
+import com.tripplanner.data.TripRepository
+import com.tripplanner.data.createHttpClient
+import com.tripplanner.data.toModel
+import com.tripplanner.db.AppDatabase
+import com.tripplanner.model.AppJson
+import com.tripplanner.model.Place
+import com.tripplanner.model.Plan
+import com.tripplanner.model.PlanDay
+import com.tripplanner.model.PlanStop
+import com.tripplanner.model.SyncRejection
+import com.tripplanner.model.SyncRequest
+import com.tripplanner.model.SyncResponse
+import com.tripplanner.model.TokenPair
+import com.tripplanner.model.Trip
+import com.tripplanner.model.User
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.client.engine.mock.respondError
+import io.ktor.client.engine.mock.toByteArray
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
+import io.ktor.http.headersOf
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import kotlinx.datetime.LocalDate
+
+/**
+ * Слой данных на настоящем SQLite (в памяти) и с сервером-заглушкой:
+ * локальные правки поездок и обмен изменениями с сервером.
+ */
+class DataLayerTest {
+    /** Собирает слой данных. [server] отвечает на запрос синхронизации. */
+    private class Env(server: (SyncRequest) -> SyncResponse?) {
+        val requests = mutableListOf<SyncRequest>()
+        val urls = mutableListOf<String>()
+        val authHeaders = mutableListOf<String?>()
+        val store = LocalStore(JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { AppDatabase.Schema.create(it) })
+        val session = SessionStore(MapSettings()).apply {
+            serverUrl = "http://test"
+            saveTokens(TokenPair("access", "refresh"))
+            saveUser(User("user-1", "a@example.com", "Анна", "user"))
+        }
+        private val engine = MockEngine { request ->
+            val body = AppJson.decodeFromString(SyncRequest.serializer(), request.body.toByteArray().decodeToString())
+            requests += body
+            urls += request.url.toString()
+            authHeaders += request.headers[HttpHeaders.Authorization]
+            val response = server(body)
+            if (response == null) {
+                respondError(HttpStatusCode.InternalServerError)
+            } else {
+                respond(
+                    AppJson.encodeToString(SyncResponse.serializer(), response),
+                    HttpStatusCode.OK,
+                    headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString()),
+                )
+            }
+        }
+        // Фоновая синхронизация после каждой правки в тестах отключена (область уже отменена):
+        // момент обмена с сервером тест выбирает сам, вызывая syncNow().
+        val sync = SyncManager(
+            store, Api(session, createHttpClient(engine)), session, CoroutineScope(Job().apply { cancel() }),
+        )
+        val trips = TripRepository(store, sync)
+    }
+
+    /** Сервер, который принимает всё присланное и возвращает это же как подтверждение. */
+    private fun echoServer(cursor: Long = 10): (SyncRequest) -> SyncResponse = { request ->
+        SyncResponse(cursor, request.trips, request.items, request.notes, places = emptyList(), rejected = emptyList())
+    }
+
+    private val museum = Place(
+        id = "place-1", name = "Музей янтаря", category = "museum", lat = 54.722, lon = 20.5226,
+        visitDurationMin = 90, popularity = 0.8,
+    )
+    private val gate = museum.copy(id = "place-2", name = "Королевские ворота", lat = 54.7216, lon = 20.5357)
+
+    private val start = LocalDate(2027, 5, 1)
+
+    @Test
+    fun localEditsAreSentAndConfirmed() = runTest {
+        val env = Env(echoServer(cursor = 42))
+        val tripId = env.trips.saveTrip(null, "  Калининград  ", "", start, LocalDate(2027, 5, 3))
+        env.trips.addPlace(tripId, museum, dayIndex = 0)
+        env.trips.saveNote(null, tripId, "Купить билеты")
+
+        assertTrue(env.sync.syncNow())
+
+        val sent = env.requests.single()
+        assertEquals("http://test/api/v1/sync", env.urls.single())
+        assertEquals("Bearer access", env.authHeaders.single())
+        assertEquals(0, sent.cursor)
+        assertEquals("Калининград", sent.trips.single().title)
+        // Пустое описание не отправляется как пустая строка.
+        assertNull(sent.trips.single().description)
+        assertEquals("place-1", sent.items.single().placeId)
+        assertEquals(90, sent.items.single().durationMin)
+        assertEquals("Купить билеты", sent.notes.single().text)
+
+        // Подтверждённые строки больше не считаются изменёнными, курсор сохранён.
+        assertTrue(env.store.queries.dirtyTrips(10).executeAsList().isEmpty())
+        assertTrue(env.store.queries.dirtyItems(10).executeAsList().isEmpty())
+        assertTrue(env.store.queries.dirtyNotes(10).executeAsList().isEmpty())
+        assertEquals("42", env.store.value("sync_cursor"))
+
+        // Следующая синхронизация ничего не отправляет и продолжает с сохранённого курсора.
+        env.sync.syncNow()
+        assertEquals(42, env.requests.last().cursor)
+        assertTrue(env.requests.last().trips.isEmpty())
+    }
+
+    @Test
+    fun serverChangesAndDeletionsAreApplied() = runTest {
+        val remote = Trip("trip-r", "С другого устройства", startDate = "2027-06-01", endDate = "2027-06-02", updatedAt = "t1")
+        var response = SyncResponse(5, listOf(remote), emptyList(), emptyList(), listOf(museum), emptyList())
+        val env = Env { response }
+
+        env.sync.syncNow()
+        assertEquals(listOf("С другого устройства"), env.trips.observeTrips().first().map { it.trip.title })
+        // Места из ответа сохраняются для просмотра без сети.
+        assertEquals("Музей янтаря", env.store.place("place-1")?.name)
+
+        // Поездку удалили на другом устройстве.
+        response = SyncResponse(6, listOf(remote.copy(deletedAt = "t2", updatedAt = "t2")), emptyList(), emptyList(), emptyList(), emptyList())
+        env.sync.syncNow()
+        assertTrue(env.trips.observeTrips().first().isEmpty())
+        assertNull(env.store.queries.selectTrip("trip-r").executeAsOneOrNull())
+    }
+
+    @Test
+    fun serverVersionReplacesStaleLocalEdit() = runTest {
+        // Сервер отклоняет правку как устаревшую и возвращает свою версию.
+        val env = Env { request ->
+            SyncResponse(
+                7,
+                request.trips.map { it.copy(title = "Версия сервера", updatedAt = "2099-01-01T00:00:00Z") },
+                emptyList(), emptyList(), emptyList(), emptyList(),
+            )
+        }
+        val tripId = env.trips.saveTrip(null, "Моя версия", null, start, start)
+        env.sync.syncNow()
+
+        val local = env.store.queries.selectTrip(tripId).executeAsOne()
+        assertEquals("Версия сервера", local.title)
+        assertEquals(0, local.dirty)
+    }
+
+    @Test
+    fun editMadeDuringSyncIsNotLost() = runTest {
+        lateinit var env: Env
+        var tripId = ""
+        var first = true
+        env = Env { request ->
+            if (first) {
+                first = false
+                // Пока запрос «в пути», пользователь снова меняет поездку.
+                val row = env.store.queries.selectTrip(tripId).executeAsOne().toModel()
+                env.store.upsert(row.copy(title = "Правка во время синхронизации", updatedAt = "later"), dirty = true)
+            }
+            echoServer()(request)
+        }
+        tripId = env.trips.saveTrip(null, "Исходное название", null, start, start)
+
+        env.sync.syncNow()
+
+        // Ответ сервера со старым названием не затёр свежую правку, и она ушла следующим запросом.
+        assertEquals("Правка во время синхронизации", env.store.queries.selectTrip(tripId).executeAsOne().title)
+        assertEquals(
+            listOf("Исходное название", "Правка во время синхронизации"),
+            env.requests.map { it.trips.single().title },
+        )
+        assertTrue(env.store.queries.dirtyTrips(10).executeAsList().isEmpty())
+    }
+
+    @Test
+    fun rejectedRowsAreNotResentForever() = runTest {
+        val env = Env { request ->
+            SyncResponse(
+                3, request.trips, emptyList(), emptyList(), emptyList(),
+                rejected = request.items.map { SyncRejection("item", it.id, "place_not_found") },
+            )
+        }
+        val tripId = env.trips.saveTrip(null, "Поездка", null, start, start)
+        env.trips.addPlace(tripId, museum, 0)
+
+        env.sync.syncNow()
+        env.sync.syncNow()
+
+        assertEquals(1, env.requests.first().items.size)
+        assertTrue(env.requests.last().items.isEmpty())
+    }
+
+    @Test
+    fun failedSyncKeepsChangesAndReportsError() = runTest {
+        val env = Env { null }
+        env.trips.saveTrip(null, "Поездка", null, start, start)
+
+        assertFalse(env.sync.syncNow())
+
+        assertNotNull(env.sync.state.value.error)
+        assertFalse(env.sync.state.value.running)
+        assertEquals(1, env.store.queries.dirtyTrips(10).executeAsList().size)
+        assertNull(env.store.value("sync_cursor"))
+    }
+
+    @Test
+    fun itemsCanBeReorderedAndMovedBetweenDays() = runTest {
+        val env = Env(echoServer())
+        val tripId = env.trips.saveTrip(null, "Поездка", null, start, LocalDate(2027, 5, 2))
+        env.trips.addPlace(tripId, museum, 0)
+        env.trips.addPlace(tripId, gate, 0)
+
+        suspend fun order(day: Int) = env.trips.observeItems(tripId).first()
+            .filter { it.item.dayIndex == day }.map { it.place?.name }
+
+        assertEquals(listOf("Музей янтаря", "Королевские ворота"), order(0))
+
+        val gateItem = env.trips.observeItems(tripId).first().last().item.id
+        env.trips.moveItem(gateItem, -1)
+        assertEquals(listOf("Королевские ворота", "Музей янтаря"), order(0))
+        // Сдвиг за край списка ничего не меняет.
+        env.trips.moveItem(gateItem, -1)
+        assertEquals(listOf("Королевские ворота", "Музей янтаря"), order(0))
+
+        env.trips.moveItemToDay(gateItem, 1)
+        assertEquals(listOf("Музей янтаря"), order(0))
+        assertEquals(listOf("Королевские ворота"), order(1))
+
+        env.trips.removeItem(gateItem)
+        assertTrue(order(1).isEmpty())
+        assertEquals(1, env.trips.observeTrips().first().single().itemsCount)
+    }
+
+    @Test
+    fun shorteningTripKeepsItemsOnLastDay() = runTest {
+        val env = Env(echoServer())
+        val tripId = env.trips.saveTrip(null, "Поездка", null, start, LocalDate(2027, 5, 3))
+        env.trips.addPlace(tripId, museum, 0)
+        env.trips.addPlace(tripId, gate, 2)
+
+        env.trips.saveTrip(tripId, "Поездка", null, start, start)
+
+        val items = env.trips.observeItems(tripId).first()
+        assertEquals(listOf(0, 0), items.map { it.item.dayIndex })
+        assertEquals(listOf("Музей янтаря", "Королевские ворота"), items.map { it.place?.name })
+    }
+
+    @Test
+    fun deletedTripDisappearsButIsStillSentToServer() = runTest {
+        val env = Env(echoServer())
+        val tripId = env.trips.saveTrip(null, "Поездка", null, start, start)
+        env.sync.syncNow()
+
+        env.trips.deleteTrip(tripId)
+        assertTrue(env.trips.observeTrips().first().isEmpty())
+        assertNull(env.trips.observeTrip(tripId).first())
+
+        env.sync.syncNow()
+        assertNotNull(env.requests.last().trips.single().deletedAt)
+        // После подтверждения сервером строка удаляется с устройства окончательно.
+        assertNull(env.store.queries.selectTrip(tripId).executeAsOneOrNull())
+    }
+
+    @Test
+    fun planBecomesEditableTrip() = runTest {
+        val env = Env(echoServer())
+        val plan = Plan(
+            profile = "foot",
+            days = listOf(
+                PlanDay(
+                    0,
+                    listOf(
+                        PlanStop(museum, "10:00:00", 90, 500.0, 400.0),
+                        PlanStop(gate, "12:00:00", 20, 900.0, 700.0),
+                    ),
+                    distanceM = 1400.0, durationMin = 200,
+                ),
+                PlanDay(1, emptyList(), 0.0, 0),
+            ),
+        )
+
+        val tripId = env.trips.createFromPlan("Калининград", start, LocalDate(2027, 5, 2), plan)
+
+        val items = env.trips.observeItems(tripId).first()
+        assertEquals(listOf("Музей янтаря", "Королевские ворота"), items.map { it.place?.name })
+        assertEquals(listOf("10:00:00", "12:00:00"), items.map { it.item.startTime })
+        assertEquals("2027-05-02", env.trips.observeTrip(tripId).first()?.endDate)
+    }
+
+    @Test
+    fun logoutRequiresNoSyncWhenSignedOut() = runTest {
+        val env = Env(echoServer())
+        env.session.clear()
+        // Без входа синхронизация не выполняется и на сервер не ходит.
+        assertFalse(env.sync.syncNow())
+        assertTrue(env.requests.isEmpty())
+    }
+}
