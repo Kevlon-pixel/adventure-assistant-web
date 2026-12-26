@@ -92,3 +92,7 @@ val SwapIcon: ImageVector by lazy {
 val DownloadIcon: ImageVector by lazy {
     vectorIcon("Download", "M5,20h14v-2H5V20zM19,9h-4V3H9v6H5l7,7L19,9z")
 }
+
+val MinusIcon: ImageVector by lazy {
+    vectorIcon("Minus", "M19,13H5v-2h14v2z")
+}

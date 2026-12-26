@@ -44,8 +44,27 @@ internal val CategoryGroup.icon: ImageVector
         CategoryGroup.Other -> Icons.Default.Star
     }
 
+/** Значок категории по её коду; у незнакомой — значок группы: категории заводит модератор. */
+internal val Category.icon: ImageVector
+    get() = when (slug) {
+        "sight" -> CameraIcon
+        "museum" -> MuseumIcon
+        "castle" -> CastleIcon
+        "architecture" -> CityIcon
+        "religion" -> ChurchIcon
+        "monument" -> FlagIcon
+        "history" -> HistoryIcon
+        "art" -> ArtIcon
+        "park" -> ParkIcon
+        "nature" -> NatureIcon
+        "beach" -> BeachIcon
+        "viewpoint" -> PanoramaIcon
+        "entertainment" -> FunIcon
+        else -> knownGroup.icon
+    }
+
 /**
- * Выбор категорий: интересы в профиле и в подборе маршрута, фильтр каталога. Категории
+ * Выбор категорий: интересы в профиле, фильтр каталога. Категории
  * разложены по группам с подписью: в сплошном списке из полутора десятков вариантов
  * нужный легко пропустить, а три-четыре в группе видны сразу.
  *

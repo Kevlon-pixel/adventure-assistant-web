@@ -3,8 +3,11 @@ package com.tripplanner.ui
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -15,7 +18,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -25,7 +30,13 @@ import coil3.compose.setSingletonImageLoaderFactory
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import com.tripplanner.AppGraph
 import com.tripplanner.data.createImageHttpClient
+import com.tripplanner.res.Res
+import com.tripplanner.res.auth_login
+import com.tripplanner.res.session_expired_later
+import com.tripplanner.res.session_expired_text
+import com.tripplanner.res.session_expired_title
 import kotlinx.serialization.Serializable
+import org.jetbrains.compose.resources.stringResource
 
 // Маршруты навигации. Аргументы экранов — поля классов.
 
@@ -35,9 +46,13 @@ data object HomeRoute
 @Serializable
 data class TripRoute(val tripId: String)
 
-/** tripId == null — создание новой поездки. */
+/** Мастер новой поездки. */
 @Serializable
-data class TripEditRoute(val tripId: String? = null)
+data object TripWizardRoute
+
+/** Правка названия, описания и дат поездки. */
+@Serializable
+data class TripEditRoute(val tripId: String)
 
 /** Каталог в режиме выбора: найденное место добавляется в указанный день поездки. */
 @Serializable
@@ -46,9 +61,6 @@ data class PickPlaceRoute(val tripId: String, val dayIndex: Int)
 /** Карточка места. Если заданы поездка и день, с карточки можно сразу добавить место в этот день. */
 @Serializable
 data class PlaceRoute(val placeId: String, val tripId: String? = null, val dayIndex: Int? = null)
-
-@Serializable
-data object PlanRoute
 
 /** Вход и регистрация: открывается из профиля, когда гость решил завести аккаунт. */
 @Serializable
@@ -165,21 +177,51 @@ fun App() {
                         runCatching { graph.auth.refreshProfile() }
                     }
                 }
-                MainNavigation(signedIn = user != null)
+                // Пока приложение не было на экране, связь могла появиться: неотправленное уходит само.
+                LifecycleStartEffect(graph) {
+                    graph.syncPending()
+                    onStopOrDispose {}
+                }
+                val expired by graph.session.expired.collectAsStateWithLifecycle()
+                MainNavigation(
+                    signedIn = user != null,
+                    sessionExpired = expired,
+                    onExpiredShown = graph.session::expiredShown,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun MainNavigation(signedIn: Boolean) {
+private fun MainNavigation(signedIn: Boolean, sessionExpired: Boolean, onExpiredShown: () -> Unit) {
     val nav = rememberNavController()
     // Выход из аккаунта, смена сервера, истёкший вход: экраны, открытые вошедшим (панели,
-    // правка каталога), остаться не должны — возвращаемся на главный.
+    // правка каталога), остаться не должны — возвращаемся на главный. Мастер новой поездки доступен
+    // и гостю: он остаётся вместе со сделанным выбором.
     var wasSignedIn by remember { mutableStateOf(signedIn) }
     LaunchedEffect(signedIn) {
-        if (wasSignedIn && !signedIn) nav.popBackStack(HomeRoute, inclusive = false)
+        val inWizard = nav.currentDestination?.hasRoute<TripWizardRoute>() == true
+        if (wasSignedIn && !signedIn && !inWizard) nav.popBackStack(HomeRoute, inclusive = false)
         wasSignedIn = signedIn
+    }
+    if (sessionExpired) {
+        AlertDialog(
+            onDismissRequest = onExpiredShown,
+            title = { Text(stringResource(Res.string.session_expired_title)) },
+            text = { Text(stringResource(Res.string.session_expired_text)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onExpiredShown()
+                        nav.navigate(AuthRoute)
+                    },
+                ) { Text(stringResource(Res.string.auth_login)) }
+            },
+            dismissButton = {
+                TextButton(onClick = onExpiredShown) { Text(stringResource(Res.string.session_expired_later)) }
+            },
+        )
     }
     // Экраны сменяются сразу, как вкладки главного экрана: плавная подмена одного экрана
     // другим здесь выглядела бы медленнее, чем само действие.
@@ -194,8 +236,7 @@ private fun MainNavigation(signedIn: Boolean) {
         composable<HomeRoute> {
             HomeScreen(
                 onOpenTrip = { nav.navigate(TripRoute(it)) },
-                onCreateTrip = { nav.navigate(TripEditRoute()) },
-                onPlan = { nav.navigate(PlanRoute) },
+                onCreateTrip = { nav.navigate(TripWizardRoute) },
                 onOpenPlace = { nav.navigate(PlaceRoute(it)) },
                 onModeratorPanel = { nav.navigate(ModeratorRoute) },
                 onAdminPanel = { nav.navigate(AdminRoute) },
@@ -241,15 +282,10 @@ private fun MainNavigation(signedIn: Boolean) {
             )
         }
         composable<TripEditRoute> { entry ->
-            val route = entry.toRoute<TripEditRoute>()
             TripEditScreen(
-                tripId = route.tripId,
+                tripId = entry.toRoute<TripEditRoute>().tripId,
                 onBack = { nav.popBackStack() },
-                onSaved = { id ->
-                    nav.popBackStack()
-                    // После создания сразу открываем новую поездку; после правки возвращаемся в неё же.
-                    if (route.tripId == null) nav.navigate(TripRoute(id))
-                },
+                onSaved = { nav.popBackStack() },
             )
         }
         composable<PickPlaceRoute> { entry ->
@@ -270,9 +306,10 @@ private fun MainNavigation(signedIn: Boolean) {
                 onBack = { nav.popBackStack() },
             )
         }
-        composable<PlanRoute> {
-            PlanScreen(
-                onBack = { nav.popBackStack() },
+        composable<TripWizardRoute> {
+            TripWizardScreen(
+                onOpenPlace = { nav.navigate(PlaceRoute(it)) },
+                onClose = { nav.popBackStack() },
                 onCreated = { id ->
                     nav.popBackStack()
                     nav.navigate(TripRoute(id))

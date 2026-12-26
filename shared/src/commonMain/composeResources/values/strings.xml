@@ -12,12 +12,15 @@
     <string name="action_done">Готово</string>
     <string name="action_clear">Очистить</string>
     <string name="loading">Загрузка</string>
+    <string name="input_limit">Не длиннее %1$d символов</string>
     <string name="problem_check_connection">Проверьте соединение с интернетом</string>
 
     <!-- Ошибки -->
     <string name="error_no_connection">Нет соединения с сервером</string>
     <string name="error_session_expired">Сессия истекла, войдите снова</string>
+    <string name="error_session_rejected">Сервер не подтвердил вход. Попробуйте позже</string>
     <string name="error_server">Ошибка сервера (%1$d)</string>
+    <string name="error_edits_rejected">Сервер не принял часть правок. Они остались на этом устройстве. Проверьте длину названий и заметок и даты поездок. Если место убрали из каталога, удалите его из поездки</string>
     <string name="error_unknown">Что-то пошло не так</string>
     <string name="error_push_unavailable">Не удалось подключить уведомления на этом устройстве</string>
     <string name="error_wrong_credentials">Неверная почта или пароль</string>
@@ -30,7 +33,7 @@
 
     <!-- Способ передвижения и темп -->
     <string name="profile_foot">Пешком</string>
-    <string name="profile_car">На машине</string>
+    <string name="profile_car">На такси или машине</string>
     <string name="pace_relaxed">Спокойный</string>
     <string name="pace_normal">Обычный</string>
     <string name="pace_intense">Насыщенный</string>
@@ -54,19 +57,23 @@
     <string name="auth_have_account">У меня уже есть аккаунт</string>
     <string name="auth_create_account">Создать аккаунт</string>
     <string name="auth_server">Сервер: %1$s</string>
+    <string name="session_expired_title">Вход в аккаунт закончился</string>
+    <string name="session_expired_text">Поездки и заметки остались на этом устройстве. Чтобы они снова сохранялись в аккаунте и приходили напоминания, войдите в тот же аккаунт.</string>
+    <string name="session_expired_later">Позже</string>
+    <string name="switch_account_text">На этом устройстве остались неотправленные правки прежнего аккаунта. Если войти под другим аккаунтом, они будут потеряны. Чтобы сохранить их, войдите в прежний аккаунт.</string>
+    <string name="switch_account_discard">Войти и потерять правки</string>
 
     <!-- Главный экран и список поездок -->
     <string name="tab_trips">Поездки</string>
     <string name="tab_catalog">Каталог</string>
     <string name="tab_profile">Профиль</string>
-    <string name="trips_plan">Подобрать маршрут</string>
     <string name="trips_new">Новая поездка</string>
     <string name="trips_read_failed">Не удалось прочитать поездки</string>
     <string name="trips_read_failed_hint">Перезапустите приложение</string>
     <string name="trips_sync_failed">Не удалось синхронизировать: %1$s</string>
     <string name="trips_load_failed">Не удалось загрузить поездки</string>
     <string name="trips_empty">Поездок пока нет</string>
-    <string name="trips_empty_hint">Соберите поездку сами или подберите маршрут: приложение предложит места по вашим интересам</string>
+    <string name="trips_empty_hint">Нажмите «Новая поездка»: выберите города и даты, а места приложение подберёт или вы добавите их сами</string>
 
     <!-- Профиль -->
     <string name="profile_interests">Интересы</string>
@@ -77,8 +84,11 @@
     <string name="profile_moderator_panel">Панель модератора</string>
     <string name="profile_admin_panel">Панель администратора</string>
     <string name="profile_sync_now">Синхронизировать сейчас</string>
-    <string name="profile_syncing">Синхронизация…</string>
     <string name="profile_logout">Выйти из аккаунта</string>
+    <string name="unsent_title">Не все правки отправлены</string>
+    <string name="unsent_text">Часть поездок, заметок или фотографий есть только на этом устройстве. Если выйти из аккаунта сейчас, эти правки будут потеряны.</string>
+    <string name="unsent_stay">Остаться</string>
+    <string name="unsent_discard">Выйти и потерять правки</string>
     <string name="categories_slow">Категории загружаются слишком долго</string>
     <string name="categories_failed">Не удалось загрузить категории</string>
     <string name="categories_empty">В каталоге пока нет категорий</string>
@@ -100,7 +110,6 @@
     <string name="place_failed">Не удалось открыть место</string>
     <string name="place_add_to_day">Добавить в день %1$d</string>
     <string name="place_added">Добавлено в поездку</string>
-    <string name="place_visit">На посещение</string>
     <string name="place_address">Адрес</string>
     <string name="place_hours">Часы работы</string>
     <string name="place_phone">Телефон</string>
@@ -110,40 +119,14 @@
     <string name="place_which_day">В какой день?</string>
     <string name="day_number">День %1$d</string>
 
-    <!-- Подбор маршрута -->
-    <string name="plan_title">Подбор маршрута</string>
-    <string name="plan_slow">Маршрут подбирается дольше обычного</string>
-    <string name="plan_slow_hint">Подождите ещё немного или проверьте соединение с интернетом</string>
-    <string name="plan_options_slow">Параметры подбора загружаются слишком долго</string>
-    <string name="plan_options_failed">Не удалось загрузить параметры подбора</string>
-    <string name="plan_options_empty">В каталоге пока нет мест, из которых можно составить маршрут</string>
-    <string name="plan_from">Откуда начинать</string>
-    <string name="plan_city_option">%1$s · %2$s</string>
-    <string name="plan_when">Когда</string>
-    <string name="plan_from_date">с %1$s</string>
-    <string name="plan_days">%1$d дн.</string>
-    <string name="plan_more_days">Больше дней</string>
-    <string name="plan_fewer_days">Меньше дней</string>
-    <string name="plan_interests">Что интересно</string>
-    <string name="plan_transport">Как передвигаться</string>
-    <string name="plan_pace">Темп</string>
-    <string name="plan_generate">Подобрать маршрут</string>
-    <string name="plan_nothing">Подходящих мест не нашлось</string>
-    <string name="plan_nothing_hint">Попробуйте другой город, интересы, темп или способ передвижения</string>
-    <string name="plan_trip_title">Название поездки</string>
-    <string name="plan_save">Сохранить как поездку</string>
-    <string name="plan_change">Изменить параметры</string>
-    <string name="plan_day_title">День %1$d · %2$s</string>
-    <string name="plan_day_summary">%1$s в пути · всего %2$s</string>
-
     <!-- Форма поездки -->
-    <string name="trip_edit_new">Новая поездка</string>
     <string name="trip_edit_existing">Редактирование</string>
     <string name="trip_edit_read_failed">Не удалось прочитать поездку</string>
     <string name="trip_edit_read_failed_hint">Вернитесь назад и откройте её снова</string>
-    <string name="trip_edit_title">Название</string>
+    <string name="trip_edit_title">Название поездки</string>
     <string name="trip_edit_description">Описание</string>
     <string name="trip_edit_dates">Даты поездки</string>
+    <string name="trip_edit_too_long">Поездка не может быть длиннее %1$d дней</string>
 
     <!-- Панели модератора и администратора -->
     <string name="moderator_panel_places">Места каталога</string>
@@ -188,7 +171,7 @@
     <string name="place_edit_wikipedia">Статья в Википедии</string>
     <string name="place_edit_visit_default">Пусто — как у категории</string>
     <string name="place_edit_visit_default_value">Пусто — как у категории: %1$d мин</string>
-    <string name="place_edit_popularity">Известность: %1$d %%</string>
+    <string name="place_edit_popularity">Известность: %1$d %</string>
     <string name="place_edit_popularity_hint">Чем выше, тем раньше место в каталоге и тем охотнее оно попадает в подобранный маршрут</string>
     <string name="place_edit_photo">Фотография</string>
     <string name="place_edit_photo_remove">Убрать</string>
@@ -232,17 +215,19 @@
     <string name="route_summary">%1$s · %2$s</string>
     <string name="route_summary_approximate">%1$s · %2$s · по прямой</string>
     <string name="offline_download">Скачать карту</string>
-    <string name="offline_downloading">Загрузка карты · %1$d %%</string>
+    <string name="offline_downloading">Загрузка карты · %1$d %</string>
     <string name="offline_cancel">Отменить</string>
-    <string name="offline_resume">Продолжить загрузку · %1$d %%</string>
+    <string name="offline_resume">Продолжить загрузку · %1$d %</string>
     <string name="offline_saved">Карта сохранена · %1$s</string>
     <string name="offline_update">Обновить</string>
     <string name="offline_failed">Карта не скачалась · повторить</string>
     <string name="offline_cancel_title">Отменить загрузку карты?</string>
     <string name="offline_remove_title">Удалить сохранённую карту?</string>
     <string name="offline_remove_text">Без сети карта этой поездки будет видна только на уже просмотренных участках.</string>
+    <string name="offline_cancel_keeps_text">Скачанное для новой карты сотрётся, прежняя карта останется.</string>
     <string name="offline_cancel_confirm">Отменить загрузку</string>
     <string name="offline_storage_failed">Не удалось обратиться к хранилищу карт</string>
+    <string name="offline_too_large">Карта поездки слишком большая. Разделите поездку на несколько или уберите часть мест.</string>
 
     <!-- Заметки -->
     <string name="notes_read_failed">Не удалось прочитать заметки</string>
@@ -257,7 +242,6 @@
 
     <!-- Вид карты и внешние карты -->
     <string name="map_style">Вид карты</string>
-    <string name="map_style_hint">Сохранённые карты поездок остаются в том виде, в котором скачаны.</string>
     <string name="map_style_choose">Выбрать</string>
     <string name="map_style_standard">Стандартная</string>
     <string name="map_style_bright">Яркая</string>
@@ -317,11 +301,178 @@
     <string name="map_slow">Карта загружается слишком долго</string>
     <string name="map_failed">Не удалось открыть карту</string>
     <string name="map_showing_part">Показаны %1$d самых известных мест из %2$d — приблизьте карту</string>
-    <string name="trips_new_hint">Собрать самому</string>
-    <string name="trips_plan_hint">По интересам и времени</string>
 
     <!-- Экран поездки -->
     <string name="item_swap">Поменять местами</string>
     <string name="trip_actions">Действия с поездкой</string>
     <string name="note_actions">Действия с заметкой</string>
+
+    <!-- Города, точка старта и источник маршрута на экране поездки -->
+    <string name="trip_day_with_city">%1$s · %2$s</string>
+    <string name="trip_start_point">Точка старта</string>
+    <string name="trip_start_hotel">Отель — точка старта</string>
+    <string name="trip_start_marker">С</string>
+    <string name="plan_tab_return">%1$s до точки старта</string>
+    <string name="route_source_fix">Исправить карту</string>
+
+    <!-- Мастер новой поездки -->
+    <string name="wizard_progress">Шаг %1$d из %2$d</string>
+    <string name="wizard_next">Далее</string>
+    <string name="wizard_exit_title">Выйти без сохранения?</string>
+    <string name="wizard_exit_text">Всё, что вы выбрали, не сохранится.</string>
+    <string name="wizard_exit_leave">Выйти</string>
+    <string name="wizard_exit_stay">Остаться</string>
+
+    <!-- Мастер: куда -->
+    <string name="where_title">Куда едем?</string>
+    <string name="where_search">Найти город</string>
+    <string name="where_hint">Нажмите на город на карте или найдите его по названию. Городов может быть несколько.</string>
+    <string name="where_map_failed">Карта не загрузилась. Найдите город по названию.</string>
+    <string name="where_more">Можно добавить ещё города</string>
+    <string name="where_nearest">Ближайший город</string>
+    <string name="where_nearest_to">Ближайший город к «%1$s»</string>
+    <string name="where_nothing">Ничего не нашлось</string>
+    <string name="where_nothing_hint">Проверьте название или выберите место на карте</string>
+    <string name="where_searching">Ищем…</string>
+    <string name="where_search_failed">Не удалось найти город</string>
+    <string name="where_pick_failed">Не удалось узнать, что здесь за город</string>
+    <string name="where_skip_hint">Город можно указать позже.</string>
+    <string name="where_skip">Продолжить без города</string>
+    <string name="where_add">Добавить</string>
+    <string name="where_added">Уже в поездке</string>
+    <string name="where_full">В поездке может быть не больше %1$d городов</string>
+    <string name="where_unnamed">Рядом нет городов</string>
+    <string name="where_unnamed_hint">Приблизьте карту и нажмите точнее или назовите саму точку</string>
+    <string name="where_unnamed_name">Как называется это место?</string>
+    <string name="where_city_up">Поставить «%1$s» раньше</string>
+    <string name="where_city_down">Поставить «%1$s» позже</string>
+    <string name="where_city_remove">Убрать «%1$s»</string>
+    <string name="where_source">Города: GeoNames, CC BY 4.0</string>
+
+    <!-- Мастер: когда -->
+    <string name="when_title">Когда едем?</string>
+    <string name="when_dates">Выберите даты</string>
+    <string name="when_dates_hint">Сначала первый день поездки, потом последний</string>
+    <string name="when_last_day_hint">Теперь выберите последний день</string>
+    <string name="when_dates_change">%1$s · изменить</string>
+    <string name="when_days_title">Сколько дней в каждом городе</string>
+    <string name="when_too_few">Выбрано: %1$s и %2$s. На каждый город нужен хотя бы один день: выберите больше дней или вернитесь и уберите город.</string>
+    <string name="when_more_days">«%1$s»: на день больше</string>
+    <string name="when_fewer_days">«%1$s»: на день меньше</string>
+
+    <!-- Мастер: загрузка мест города -->
+    <string name="area_queue">Ждёт своей очереди</string>
+    <string name="area_stage_places">Ищем места и отели</string>
+    <string name="area_stage_details">Собираем описания и фотографии</string>
+    <string name="area_stage_saving">Сохраняем найденное</string>
+    <string name="area_places">Готово, мест: %1$d</string>
+    <string name="area_failed">Не удалось загрузить места.</string>
+    <string name="area_retrying">Скоро попробуем ещё раз.</string>
+    <string name="area_reason_unavailable">Источник данных не отвечает.</string>
+    <string name="area_reason_limited">Источник данных просит подождать.</string>
+    <string name="area_reason_timeout">Источник данных отвечает слишком долго.</string>
+    <string name="area_error_limit">Вы запросили слишком много новых городов. Попробуйте позже</string>
+    <string name="area_error_busy">Сервер сейчас загружает много городов. Скоро попробуем ещё раз</string>
+    <string name="area_error_request">Не удалось начать загрузку мест</string>
+
+    <!-- Мастер: откуда -->
+    <string name="start_title">Откуда начинаем?</string>
+    <string name="start_hotel">Отель</string>
+    <string name="start_hotel_loading">Загружаем список отелей. Можно пока выбрать другое</string>
+    <string name="start_hotel_count">Выбрать из списка, отелей: %1$d</string>
+    <string name="start_hotel_none">Отелей не нашлось. Укажите точку на карте</string>
+    <string name="start_hotel_failed">Не удалось загрузить список отелей</string>
+    <string name="start_hotel_title">Какой отель?</string>
+    <string name="start_point">Точка на карте</string>
+    <string name="start_point_hint">Квартира, вокзал или любое другое место</string>
+    <string name="start_point_title">Где эта точка?</string>
+    <string name="start_point_move">%1$s: двигайте карту, пока метка не встанет на место</string>
+    <string name="start_point_name">Подпись, если нужна</string>
+    <string name="start_point_choose">Выбрать эту точку</string>
+    <string name="start_point_map_failed">Карта не загрузилась, точку на ней не видно</string>
+    <string name="start_center">Центр города</string>
+    <string name="start_center_hint">Условная точка в центре, если ещё не решили, где остановитесь</string>
+    <string name="start_center_map">Сдвинуть на карте</string>
+    <string name="hotels_search">Название отеля</string>
+    <string name="hotels_slow">Отели загружаются слишком долго</string>
+    <string name="hotels_failed">Не удалось загрузить отели</string>
+    <string name="hotels_nothing">Такого отеля нет в списке</string>
+    <string name="hotels_nothing_hint">Проверьте название или вернитесь и укажите точку на карте</string>
+    <string name="hotels_source">Отели: © участники OpenStreetMap</string>
+    <string name="hotel_stars">Звёзд: %1$d</string>
+    <string name="hotel_kind_hotel">Отель</string>
+    <string name="hotel_kind_hostel">Хостел</string>
+    <string name="hotel_kind_guest_house">Гостевой дом</string>
+    <string name="hotel_kind_apartment">Апартаменты</string>
+    <string name="hotel_kind_motel">Мотель</string>
+
+    <!-- Мастер: как заполнить -->
+    <string name="fill_title">Как заполнить поездку?</string>
+    <string name="fill_auto">Подобрать места</string>
+    <string name="fill_auto_hint">Приложение составит план по дням с учётом ваших интересов. Потом его можно изменить</string>
+    <string name="fill_auto_no_city">Чтобы подобрать места, нужен город. Вернитесь к первому шагу и выберите его</string>
+    <string name="fill_auto_too_long">Подбор работает для поездок до %1$d дней, а в вашей %2$s</string>
+    <string name="fill_auto_offline">Нет соединения с сервером, без него места не подобрать</string>
+    <string name="fill_manual">Добавлю сам</string>
+    <string name="fill_manual_hint">Поездка будет пустой, места вы добавите из каталога</string>
+
+    <!-- Мастер: интересы -->
+    <string name="interests_title">Что интересно?</string>
+    <string name="interests_hint">Отметьте сколько угодно. Если не выбрать ничего, предложим самые известные места</string>
+
+    <!-- Мастер: передвижение и темп -->
+    <string name="travel_title">Как передвигаемся?</string>
+    <string name="travel_pace">Сколько успеть за день</string>
+    <string name="profile_foot_hint">Места рядом друг с другом, чтобы дойти без транспорта</string>
+    <string name="profile_car_hint">Доедем и до мест подальше от центра. Время считается как для поездки по дорогам, автобусы и метро пока не учитываются</string>
+    <string name="pace_relaxed_hint">До 5 часов вместе с дорогой, например с 10:00 до 15:00. Обычно 3–8 мест</string>
+    <string name="pace_normal_hint">До 7 часов вместе с дорогой, например с 10:00 до 17:00. Обычно 5–11 мест</string>
+    <string name="pace_intense_hint">До 9 часов вместе с дорогой, например с 10:00 до 19:00. Обычно 7–14 мест</string>
+
+    <!-- Мастер: готовый план -->
+    <string name="plan_title">Готовый план</string>
+    <string name="plan_loading">Загружаем места</string>
+    <string name="plan_loading_hint">Для нового города это может занять несколько минут. Можно подождать или сохранить поездку пустой, а места добавить потом</string>
+    <string name="plan_waiting_hint">План появится здесь сам, как только места загрузятся</string>
+    <string name="plan_wait">Подождать</string>
+    <string name="plan_save_empty">Сохранить пустую поездку</string>
+    <string name="plan_building">Подбираем места по дням</string>
+    <string name="plan_failed">Не удалось подобрать план</string>
+    <string name="plan_no_places">Мест не нашлось</string>
+    <string name="plan_no_places_hint">В OpenStreetMap нет достопримечательностей рядом с этим местом. Можно сохранить пустую поездку или выбрать город покрупнее</string>
+    <string name="plan_nothing">Подходящих мест не нашлось</string>
+    <string name="plan_nothing_hint">Вернитесь и измените интересы, темп или способ передвижения либо сохраните пустую поездку</string>
+    <string name="plan_uncovered">Не попало в план: %1$s</string>
+    <string name="plan_day_title">День %1$d · %2$s</string>
+    <string name="plan_day_summary">Дорога %1$s · весь день %2$s</string>
+    <string name="plan_day_empty">На этот день мест нет</string>
+    <string name="plan_try_car">Возможно, до мест слишком далеко идти пешком. Вернитесь на шаг назад и выберите «На такси или машине»</string>
+    <string name="plan_start_center">Выходим из центра города</string>
+    <string name="plan_start_center_address">Выходим из центра города: %1$s</string>
+    <string name="plan_start_from">Выходим: %1$s</string>
+    <string name="plan_back">Возвращаемся обратно</string>
+    <string name="plan_leg">%1$s · %2$s в пути</string>
+    <string name="plan_approximate">Расстояния и время в пути примерные: посчитаны без учёта дорог</string>
+    <string name="plan_error_busy">Сервер сейчас занят. Попробуйте через несколько секунд</string>
+    <string name="plan_remove">Убрать «%1$s»</string>
+    <string name="plan_highlights">Важные места города</string>
+    <string name="plan_highlights_hint">Самые известные места, которых нет в плане</string>
+    <string name="plan_highlights_full">Больше важных мест в план не добавить</string>
+    <string name="plan_highlight_add">Добавить в план</string>
+    <string name="plan_highlight_add_named">Добавить «%1$s» в план</string>
+    <string name="plan_highlight_added">Добавлено в план</string>
+    <string name="plan_highlight_cancel">Убрать из плана</string>
+    <string name="plan_highlight_cancel_named">Убрать «%1$s» из плана</string>
+    <string name="plan_highlight_unplaced">Не поместилось в план. Попробуйте другой темп или способ передвижения либо добавьте день</string>
+    <string name="plan_source">Места: © участники OpenStreetMap</string>
+
+    <!-- Мастер: название -->
+    <string name="name_title">Как назовём поездку?</string>
+    <string name="name_empty_hint">Места можно будет добавить после сохранения</string>
+
+    <!-- Приближённый и непостроенный маршрут, непринятые правки, подписи полей -->
+    <string name="plan_tab_route_approximate">Дорога за день: %1$s, %2$s · по прямой</string>
+    <string name="route_failed">Маршрут не построен. %1$s</string>
+    <string name="error_edits_rejected_in">Сервер не принял часть правок в поездках: %1$s. Они остались на этом устройстве. Проверьте длину названий и заметок и даты поездок. Если место убрали из каталога, удалите его из поездки</string>
+    <string name="notes_text">Текст заметки</string>
 </resources>

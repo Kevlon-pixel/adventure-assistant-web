@@ -324,15 +324,6 @@ fun FormSkeleton(fields: Int = 3) {
     }
 }
 
-/** Раздел формы подбора маршрута: заголовок и набор вариантов. */
-@Composable
-fun SectionSkeleton(chips: Int) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        BoneLine(0.4f, 20.dp)
-        ChipsSkeleton(count = chips)
-    }
-}
-
 /**
  * Картинка из сети. Пока она загружается, на её месте переливается заготовка;
  * если загрузить не удалось, место остаётся пустым.

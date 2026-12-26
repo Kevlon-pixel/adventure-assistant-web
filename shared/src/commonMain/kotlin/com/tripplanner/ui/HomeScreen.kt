@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -51,7 +52,6 @@ private enum class HomeTab(val title: StringResource) {
 fun HomeScreen(
     onOpenTrip: (String) -> Unit,
     onCreateTrip: () -> Unit,
-    onPlan: () -> Unit,
     onOpenPlace: (String) -> Unit,
     onModeratorPanel: () -> Unit,
     onAdminPanel: () -> Unit,
@@ -59,6 +59,7 @@ fun HomeScreen(
 ) {
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
     val tab = HomeTab.entries[tabIndex]
+    val titles = HomeTab.entries.map { stringResource(it.title) }
     FirstRunNotificationPrompt()
     Scaffold(
         bottomBar = {
@@ -78,7 +79,7 @@ fun HomeScreen(
                                 contentDescription = null,
                             )
                         },
-                        label = { Text(stringResource(item.title)) },
+                        label = { Text(titles[index], Modifier.padding(horizontal = 4.dp).keepWordsWhole(titles)) },
                     )
                 }
             }
@@ -87,7 +88,7 @@ fun HomeScreen(
         // Вкладки рисуют собственные верхние панели, поэтому учитывается только нижний отступ.
         Box(Modifier.fillMaxSize().padding(bottom = padding.calculateBottomPadding())) {
             when (tab) {
-                HomeTab.Trips -> TripsTab(onOpenTrip, onCreateTrip, onPlan)
+                HomeTab.Trips -> TripsTab(onOpenTrip, onCreateTrip)
                 HomeTab.Catalog -> CatalogTab(onOpenPlace)
                 HomeTab.Map -> MapTab(onOpenPlace)
                 HomeTab.Profile -> ProfileTab(onModeratorPanel, onAdminPanel, onSignIn)

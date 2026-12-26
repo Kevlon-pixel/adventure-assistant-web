@@ -44,6 +44,13 @@ fun formatDateRange(start: LocalDate, end: LocalDate): String = when {
     else -> "${start.dayMonth()} ${start.year} – ${end.dayMonth()} ${end.year}"
 }
 
+/** То же без года — когда он уже назван рядом: «1–3 мая», «30 апреля – 2 мая». */
+fun formatDayRange(start: LocalDate, end: LocalDate): String = when {
+    start == end -> start.dayMonth()
+    start.year == end.year && start.month == end.month -> "${start.day}–${end.dayMonth()}"
+    else -> "${start.dayMonth()} – ${end.dayMonth()}"
+}
+
 /**
  * Момент времени из записи ISO 8601 по часам устройства: «29 ноября, 16:20».
  * null — запись не разобрать; тогда дата просто не показывается.
@@ -102,12 +109,27 @@ private fun fixed5(value: Double): String {
 }
 
 /** «3 места», «1 место», «5 мест». */
-fun placesCount(count: Int): String {
+fun placesCount(count: Int): String = counted(count, "место", "места", "мест")
+
+/** «3 дня», «1 день», «5 дней». */
+fun daysCount(count: Int): String = counted(count, "день", "дня", "дней")
+
+/** «3 города», «1 город», «5 городов». */
+fun citiesCount(count: Int): String = counted(count, "город", "города", "городов")
+
+/** «1 331 485 жителей». */
+fun residentsCount(count: Int): String {
+    // Пробелы неразрывные: число не должно переноситься на другую строку посередине.
+    val grouped = count.toString().reversed().chunked(3).joinToString("\u00A0").reversed()
+    return grouped + counted(count, "житель", "жителя", "жителей").removePrefix("$count")
+}
+
+private fun counted(count: Int, one: String, few: String, many: String): String {
     val word = when {
-        count % 100 in 11..14 -> "мест"
-        count % 10 == 1 -> "место"
-        count % 10 in 2..4 -> "места"
-        else -> "мест"
+        count % 100 in 11..14 -> many
+        count % 10 == 1 -> one
+        count % 10 in 2..4 -> few
+        else -> many
     }
     return "$count $word"
 }

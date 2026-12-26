@@ -3,7 +3,10 @@ package com.tripplanner
 import com.tripplanner.data.routeKey
 import com.tripplanner.model.GeoPoint
 import com.tripplanner.model.TravelProfile
+import com.tripplanner.ui.citiesCount
+import com.tripplanner.ui.daysCount
 import com.tripplanner.ui.formatDateRange
+import com.tripplanner.ui.formatDayRange
 import com.tripplanner.ui.formatDistance
 import com.tripplanner.ui.formatDuration
 import com.tripplanner.ui.formatMoment
@@ -12,6 +15,7 @@ import com.tripplanner.ui.formatTime
 import com.tripplanner.ui.phoneUri
 import com.tripplanner.ui.pickerMillisToDate
 import com.tripplanner.ui.placesCount
+import com.tripplanner.ui.residentsCount
 import com.tripplanner.ui.splitPhones
 import com.tripplanner.ui.toPickerMillis
 import com.tripplanner.ui.tripDays
@@ -32,6 +36,23 @@ class FormattingTest {
         assertEquals(
             "30 декабря 2027 – 2 января 2028",
             formatDateRange(LocalDate(2027, 12, 30), LocalDate(2028, 1, 2)),
+        )
+    }
+
+    @Test
+    fun dayRangeOmitsYear() {
+        assertEquals("1 мая", formatDayRange(LocalDate(2027, 5, 1), LocalDate(2027, 5, 1)))
+        assertEquals("1–3 мая", formatDayRange(LocalDate(2027, 5, 1), LocalDate(2027, 5, 3)))
+        assertEquals("31 декабря – 2 января", formatDayRange(LocalDate(2027, 12, 31), LocalDate(2028, 1, 2)))
+    }
+
+    @Test
+    fun countsAgreeWithTheirNouns() {
+        assertEquals(listOf("1 день", "3 дня", "11 дней"), listOf(1, 3, 11).map(::daysCount))
+        assertEquals(listOf("21 город", "2 города", "5 городов"), listOf(21, 2, 5).map(::citiesCount))
+        assertEquals(
+            listOf("0 жителей", "801 житель", "1 331 482 жителя"),
+            listOf(0, 801, 1_331_482).map(::residentsCount),
         )
     }
 

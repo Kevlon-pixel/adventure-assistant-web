@@ -3,26 +3,21 @@ package com.tripplanner.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -30,9 +25,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -48,9 +40,6 @@ import com.tripplanner.res.trips_empty
 import com.tripplanner.res.trips_empty_hint
 import com.tripplanner.res.trips_load_failed
 import com.tripplanner.res.trips_new
-import com.tripplanner.res.trips_new_hint
-import com.tripplanner.res.trips_plan
-import com.tripplanner.res.trips_plan_hint
 import com.tripplanner.res.trips_read_failed
 import com.tripplanner.res.trips_read_failed_hint
 import com.tripplanner.res.trips_sync_failed
@@ -95,7 +84,6 @@ class TripsViewModel(trips: TripRepository, private val sync: SyncManager) : Sta
 internal fun TripsTab(
     onOpenTrip: (String) -> Unit,
     onCreateTrip: () -> Unit,
-    onPlan: () -> Unit,
     model: TripsViewModel = viewModel { with(AppGraph.instance) { TripsViewModel(trips, sync) } },
 ) {
     val state by model.state.collectAsStateWithLifecycle()
@@ -113,32 +101,16 @@ internal fun TripsTab(
         contentWindowInsets = TabInsets,
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-        // Два способа начать поездку стоят рядом и на виду: собрать самому или получить готовый план.
-        Row(
-            // Плитки одной высоты, даже когда подпись одной из них занимает две строки.
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(IntrinsicSize.Min)
-                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        // Главное действие вкладки стоит на виду и над списком, и когда поездок ещё нет.
+        Button(
+            onClick = onCreateTrip,
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp).heightIn(min = 52.dp),
         ) {
-            ActionTile(
-                icon = Icons.Default.Add,
-                title = stringResource(Res.string.trips_new),
-                hint = stringResource(Res.string.trips_new_hint),
-                container = MaterialTheme.colorScheme.tertiary,
-                content = MaterialTheme.colorScheme.onTertiary,
-                onClick = onCreateTrip,
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-            )
-            ActionTile(
-                icon = Icons.Default.Star,
-                title = stringResource(Res.string.trips_plan),
-                hint = stringResource(Res.string.trips_plan_hint),
-                container = MaterialTheme.colorScheme.primary,
-                content = MaterialTheme.colorScheme.onPrimary,
-                onClick = onPlan,
-                modifier = Modifier.weight(1f).fillMaxHeight(),
+            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
+            Text(
+                stringResource(Res.string.trips_new),
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(start = 8.dp),
             )
         }
         val list = state.trips
@@ -208,27 +180,6 @@ internal fun TripsTab(
 private fun TripCardsSkeleton() {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         repeat(3) { TripCardSkeleton() }
-    }
-}
-
-/** Крупная кнопка действия: значок, название и одна поясняющая строка. */
-@Composable
-private fun ActionTile(
-    icon: ImageVector,
-    title: String,
-    hint: String,
-    container: Color,
-    content: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Surface(onClick = onClick, shape = CardShape, color = container, contentColor = content, modifier = modifier) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
-            Spacer(Modifier.height(8.dp))
-            Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(hint, style = MaterialTheme.typography.bodySmall, color = content.copy(alpha = 0.85f), maxLines = 1)
-        }
     }
 }
 
