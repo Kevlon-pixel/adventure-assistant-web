@@ -6,6 +6,7 @@ import com.tripplanner.data.Api
 import com.tripplanner.data.LOCAL_PHOTO_PREFIX
 import com.tripplanner.data.LocalStore
 import com.tripplanner.data.PhotoStore
+import com.tripplanner.data.PlannedTripItem
 import com.tripplanner.data.SessionStore
 import com.tripplanner.data.SyncManager
 import com.tripplanner.data.TripRepository
@@ -14,15 +15,12 @@ import com.tripplanner.data.RowKind
 import com.tripplanner.db.AppDatabase
 import com.tripplanner.model.AppJson
 import com.tripplanner.model.Place
-import com.tripplanner.model.Plan
-import com.tripplanner.model.PlanDay
-import com.tripplanner.model.PlanStop
 import com.tripplanner.model.SyncRejection
 import com.tripplanner.model.SyncRequest
 import com.tripplanner.model.SyncResponse
 import com.tripplanner.model.TokenPair
-import com.tripplanner.model.TravelProfile
 import com.tripplanner.model.Trip
+import com.tripplanner.model.TripNote
 import com.tripplanner.model.User
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -118,7 +116,7 @@ class DataLayerTest {
         val sync = SyncManager(
             store, Api(session, createHttpClient(engine)), session, photos, CoroutineScope(Job().apply { cancel() }),
         )
-        val trips = TripRepository(store, sync, photos)
+        val trips = TripRepository(store, sync)
     }
 
     /** Сервер, который принимает всё присланное и возвращает это же как подтверждение. */
@@ -231,7 +229,7 @@ class DataLayerTest {
     }
 
     @Test
-    fun rejectedRowsAreNotResentForever() = runTest {
+    fun rejectedRowsAreSentOncePerSync() = runTest {
         val env = Env { request ->
             SyncResponse(
                 3, request.trips, emptyList(), emptyList(), emptyList(),
@@ -242,10 +240,14 @@ class DataLayerTest {
         env.trips.addPlace(tripId, museum, 0)
 
         env.sync.syncNow()
-        env.sync.syncNow()
 
-        assertEquals(1, env.requests.first().items.size)
-        assertTrue(env.requests.last().items.isEmpty())
+        // Внутри одной синхронизации отказ не повторяется, но правка остаётся неотправленной.
+        assertEquals(1, env.requests.single().items.size)
+        assertEquals(1, env.store.dirtyItems(10).size)
+
+        env.sync.syncNow()
+        assertEquals(listOf(1, 1), env.requests.map { it.items.size })
+        assertTrue(env.requests.last().trips.isEmpty())
     }
 
     @Test
@@ -322,22 +324,9 @@ class DataLayerTest {
     @Test
     fun planBecomesEditableTrip() = runTest {
         val env = Env(server = echoServer())
-        val plan = Plan(
-            profile = TravelProfile.Foot,
-            days = listOf(
-                PlanDay(
-                    0,
-                    listOf(
-                        PlanStop(museum, LocalTime(10, 0), 90, 500.0, 400.0),
-                        PlanStop(gate, LocalTime(12, 0), 20, 900.0, 700.0),
-                    ),
-                    distanceM = 1400.0, durationMin = 200,
-                ),
-                PlanDay(1, emptyList(), 0.0, 0),
-            ),
-        )
+        val planned = listOf(PlannedTripItem(museum, 0, "10:00", 90), PlannedTripItem(gate, 0, "12:00", 20))
 
-        val tripId = env.trips.createFromPlan("Калининград", start, LocalDate(2027, 5, 2), plan)
+        val tripId = env.trips.createTrip("Калининград", null, start, LocalDate(2027, 5, 2), emptyList(), planned)
 
         val items = env.trips.observeItems(tripId).first()
         assertEquals(listOf("Музей янтаря", "Королевские ворота"), items.map { it.place?.name })
@@ -352,6 +341,18 @@ class DataLayerTest {
         // Без входа синхронизация не выполняется и на сервер не ходит.
         assertFalse(env.sync.syncNow())
         assertTrue(env.requests.isEmpty())
+    }
+
+    @Test
+    fun notesAreOrderedByTimeNotByItsText() = runTest {
+        val env = Env(server = echoServer())
+        val tripId = env.trips.saveTrip(null, "Поездка", null, start, start)
+        val times = listOf("2027-05-01T10:00:42.238Z", "2027-05-01T10:00:42.238003Z", "2027-05-01T10:00:43Z")
+        for (time in times) {
+            env.store.upsert(TripNote(time, tripId, createdAt = time, updatedAt = time), dirty = false)
+        }
+
+        assertEquals(times.reversed(), env.trips.observeNotes(tripId).first().map { it.createdAt })
     }
 
     // --- Фотографии заметок ---
@@ -419,7 +420,10 @@ class DataLayerTest {
         val removed = env.photos.save(jpeg)
         env.trips.saveNote(null, tripId, "Первая", listOf(kept, removed))
         env.trips.saveNote(null, tripId, "Вторая", listOf(env.photos.save(jpeg)))
-        val (second, first) = env.trips.observeNotes(tripId).first()
+        // Не по порядку в списке: созданные в одно мгновение заметки могут встать как угодно.
+        val notes = env.trips.observeNotes(tripId).first()
+        val first = notes.single { it.text == "Первая" }
+        val second = notes.single { it.text == "Вторая" }
 
         // Из первой заметки убрали снимок, вторую удалили целиком — до всякой синхронизации.
         env.trips.saveNote(first.id, tripId, "Первая", listOf(kept))

@@ -12,11 +12,14 @@ import com.tripplanner.model.AppJson
 import com.tripplanner.model.Place
 import com.tripplanner.model.PlannedItem
 import com.tripplanner.model.Route
+import com.tripplanner.model.TravelProfile
 import com.tripplanner.model.Trip
+import com.tripplanner.model.TripDestination
 import com.tripplanner.model.TripItem
 import com.tripplanner.model.TripNote
 import com.tripplanner.model.TripSummary
 import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +28,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.MapSerializer
 import kotlinx.serialization.builtins.serializer
 import com.tripplanner.db.Trip as TripRow
 
@@ -39,6 +43,8 @@ fun newId(): String = Uuid.random().toString()
 fun nowIso(): String = Clock.System.now().toString()
 
 private val photosSerializer = ListSerializer(String.serializer())
+private val destinationsSerializer = ListSerializer(TripDestination.serializer())
+private val outdatedSerializer = MapSerializer(String.serializer(), String.serializer())
 
 /**
  * Локальная база приложения. Единственное место, где есть SQL и строки таблиц: наружу
@@ -79,6 +85,8 @@ class LocalStore(driver: SqlDriver, private val io: CoroutineDispatcher = Dispat
                     endDate = LocalDate.parse(row.end_date),
                     coverUrl = row.cover_url,
                     updatedAt = row.updated_at,
+                    destinations = row.destinations?.let(::decodeDestinations),
+                    travelProfile = row.travel_profile?.let(::travelProfile),
                 ),
                 itemsCount = row.items_count.toInt(),
             )
@@ -95,7 +103,19 @@ class LocalStore(driver: SqlDriver, private val io: CoroutineDispatcher = Dispat
         queries.upsertTrip(
             trip.id, trip.title, trip.description, trip.startDate.toString(), trip.endDate.toString(),
             trip.coverUrl, trip.updatedAt, trip.deletedAt, dirty.toLong(),
+            trip.destinations?.let { AppJson.encodeToString(destinationsSerializer, it) },
+            trip.travelProfile?.code,
         )
+    }
+
+    /** Записывает города поездки, если приложение их ещё не знает. Остальное, включая пометку, не меняется. */
+    fun setUnknownDestinations(tripId: String, destinations: List<TripDestination>) {
+        queries.setUnknownDestinations(AppJson.encodeToString(destinationsSerializer, destinations), tripId)
+    }
+
+    /** Записывает способ передвижения, если он в поездке не выбран. Остальное, включая пометку, не меняется. */
+    fun setUnknownTravelProfile(tripId: String, profile: TravelProfile) {
+        queries.setUnknownTravelProfile(profile.code, tripId)
     }
 
     /** Стирает поездку вместе с её пунктами и заметками. */
@@ -156,7 +176,11 @@ class LocalStore(driver: SqlDriver, private val io: CoroutineDispatcher = Dispat
     // --- Заметки ---
 
     fun observeNotes(tripId: String): Flow<List<TripNote>> =
-        queries.selectNotes(tripId).asFlow().mapToList(io).map { rows -> rows.map { it.toModel() } }
+        queries.selectNotes(tripId).asFlow().mapToList(io).map { rows ->
+            // Порядок по тексту времени неточен: в записи опускаются нули в конце долей секунды,
+            // и «42.238Z» как строка стоит после более позднего «42.238003Z».
+            rows.map { it.toModel() }.sortedByDescending { Instant.parseOrNull(it.createdAt) }
+        }
 
     fun notes(tripId: String): List<TripNote> = queries.selectNotes(tripId).executeAsList().map { it.toModel() }
 
@@ -187,6 +211,52 @@ class LocalStore(driver: SqlDriver, private val io: CoroutineDispatcher = Dispat
 
     fun hasDirty(): Boolean = dirtyTrips(1).isNotEmpty() || dirtyItems(1).isNotEmpty() || dirtyNotes(1).isNotEmpty()
 
+    /** Строки, которые считаются отправленными, и время их правки. */
+    fun cleanRows(): Map<Pair<RowKind, String>, String> = queries.cleanRows().executeAsList()
+        .associate { row -> (RowKind.entries.first { it.code == row.kind } to row.id) to row.updated_at }
+
+    /** Возвращает строку в очередь отправки, если с правки [stamp] она не менялась. */
+    fun markDirty(kind: RowKind, id: String, stamp: String) {
+        when (kind) {
+            RowKind.Trip -> queries.markTripDirty(id, stamp)
+            RowKind.Item -> queries.markItemDirty(id, stamp)
+            RowKind.Note -> queries.markNoteDirty(id, stamp)
+        }
+    }
+
+    /**
+     * Приложение обновилось и ещё не сверилось с сервером: прежняя версия снимала пометку
+     * и с отклонённых правок, поэтому [hasDirty] о них пока не знает.
+     */
+    val needsReview: Boolean get() = value(KEY_REVIEW) != null
+
+    fun reviewDone() {
+        queries.deleteValue(KEY_REVIEW)
+    }
+
+    /**
+     * Запоминает строки с отклонёнными правками, которые отправлять нельзя: на сервере лежит более
+     * новая версия. Ключ — id строки, значение — время её правки.
+     */
+    fun rememberOutdated(rows: Map<String, String>) {
+        if (rows.isNotEmpty()) putValue(KEY_OUTDATED, AppJson.encodeToString(outdatedSerializer, rows))
+    }
+
+    /** Изменённая с тех пор строка — здесь или сервером — уже не в счёт: время правки у неё другое. */
+    private fun hasOutdated(): Boolean {
+        val rows = value(KEY_OUTDATED)?.let { AppJson.decodeFromString(outdatedSerializer, it) } ?: return false
+        return cleanRows().any { (row, stamp) -> rows[row.second] == stamp }
+    }
+
+    /** Есть ли на устройстве правки, которых нет на сервере, — в том числе возможные, см. [needsReview]. */
+    fun mayHaveUnsent(): Boolean = needsReview || hasDirty() || hasOutdated()
+
+    fun erase(kind: RowKind, id: String) = when (kind) {
+        RowKind.Trip -> eraseTrip(id)
+        RowKind.Item -> eraseItem(id)
+        RowKind.Note -> eraseNote(id)
+    }
+
     /** Время правки неотправленной строки либо null, если строки нет или она уже отправлена. */
     fun pendingStamp(kind: RowKind, id: String): String? = when (kind) {
         RowKind.Trip -> queries.selectTrip(id).executeAsOneOrNull()?.takeIf { it.dirty == 1L }?.updated_at
@@ -194,22 +264,15 @@ class LocalStore(driver: SqlDriver, private val io: CoroutineDispatcher = Dispat
         RowKind.Note -> queries.selectNote(id).executeAsOneOrNull()?.takeIf { it.dirty == 1L }?.updated_at
     }
 
-    /** Снимает пометку «не отправлено», если строка с тех пор не менялась. */
-    fun clearDirty(kind: RowKind, id: String, updatedAt: String) {
-        when (kind) {
-            RowKind.Trip -> queries.clearTripDirty(id, updatedAt)
-            RowKind.Item -> queries.clearItemDirty(id, updatedAt)
-            RowKind.Note -> queries.clearNoteDirty(id, updatedAt)
-        }
-    }
-
     // --- Маршруты ---
 
-    fun route(key: String): Route? = queries.selectRoute(key).executeAsOneOrNull()
-        ?.let { runCatching { AppJson.decodeFromString(Route.serializer(), it) }.getOrNull() }
+    fun route(key: String): SavedRoute? = queries.selectRoute(key).executeAsOneOrNull()?.let { row ->
+        runCatching { AppJson.decodeFromString(Route.serializer(), row.json) }.getOrNull()
+            ?.let { SavedRoute(it, Instant.fromEpochSeconds(row.saved_at)) }
+    }
 
-    fun saveRoute(key: String, route: Route) {
-        queries.upsertRoute(key, AppJson.encodeToString(Route.serializer(), route))
+    fun saveRoute(key: String, route: Route, savedAt: Instant) {
+        queries.upsertRoute(key, AppJson.encodeToString(Route.serializer(), route), savedAt.epochSeconds)
     }
 
     // --- Мелкие значения ---
@@ -220,16 +283,32 @@ class LocalStore(driver: SqlDriver, private val io: CoroutineDispatcher = Dispat
         queries.putValue(key, value)
     }
 
-    /** Стирает личные данные при выходе из аккаунта. Каталог и маршруты общие — остаются. */
-    fun wipeUserData() {
-        queries.transaction {
-            queries.wipeTrips()
-            queries.wipeItems()
-            queries.wipeNotes()
-            queries.wipeSyncCursor()
-        }
+    /**
+     * Стирает личные данные при выходе из аккаунта. Каталог и маршруты общие — остаются.
+     *
+     * Проверка и стирание неделимы: правка, сделанная в последний момент, не пропадёт.
+     *
+     * @param discardUnsent стирать, даже если есть неотправленные правки
+     * @return false — неотправленные правки есть, ничего не стёрто
+     */
+    fun wipeUserData(discardUnsent: Boolean): Boolean = transaction {
+        if (!discardUnsent && mayHaveUnsent()) return@transaction false
+        queries.wipeTrips()
+        queries.wipeItems()
+        queries.wipeNotes()
+        queries.wipeSyncState()
+        true
+    }
+
+    private companion object {
+        /** Ставит миграция базы 1.sqm, стирает [reviewDone] или выход из аккаунта. */
+        const val KEY_REVIEW = "refetch_trips"
+        const val KEY_OUTDATED = "unsent_before_upgrade"
     }
 }
+
+/** Сохранённый на устройстве маршрут и когда он получен от сервера. */
+data class SavedRoute(val route: Route, val savedAt: Instant)
 
 /** Вид синхронизируемой строки. [code] — как её называет сервер в списке отклонённых. */
 enum class RowKind(val code: String) {
@@ -242,6 +321,19 @@ private fun decodePlace(json: String): Place? =
     // Старая запись кэша могла не пережить обновление формата — тогда места как будто нет.
     runCatching { AppJson.decodeFromString(Place.serializer(), json) }.getOrNull()
 
+/** Как способ передвижения записан в базе. */
+private val TravelProfile.code: String
+    get() = when (this) {
+        TravelProfile.Foot -> "foot"
+        TravelProfile.Car -> "car"
+    }
+
+private fun travelProfile(code: String): TravelProfile? = TravelProfile.entries.firstOrNull { it.code == code }
+
+private fun decodeDestinations(json: String): List<TripDestination>? =
+    // Непрочитанные города — неизвестные: на сервер они не уйдут и сохранённое там не затрут.
+    runCatching { AppJson.decodeFromString(destinationsSerializer, json) }.getOrNull()
+
 private fun TripRow.toModel() = Trip(
     id = id,
     title = title,
@@ -251,6 +343,8 @@ private fun TripRow.toModel() = Trip(
     coverUrl = cover_url,
     updatedAt = updated_at,
     deletedAt = deleted_at,
+    destinations = destinations?.let(::decodeDestinations),
+    travelProfile = travel_profile?.let(::travelProfile),
 )
 
 private fun Trip_item.toModel() = TripItem(

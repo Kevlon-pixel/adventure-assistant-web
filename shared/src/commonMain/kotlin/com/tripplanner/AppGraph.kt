@@ -2,8 +2,10 @@ package com.tripplanner
 
 import com.tripplanner.data.AdminRepository
 import com.tripplanner.data.Api
+import com.tripplanner.data.AreaRepository
 import com.tripplanner.data.AuthRepository
 import com.tripplanner.data.CatalogRepository
+import com.tripplanner.data.DestinationRepository
 import com.tripplanner.data.FilePhotoStore
 import com.tripplanner.data.LocalStore
 import com.tripplanner.data.MapPreferences
@@ -38,8 +40,10 @@ class AppGraph {
     val api = Api(session)
     val photos: PhotoStore = FilePhotoStore()
     val sync = SyncManager(store, api, session, photos, scope)
-    val trips = TripRepository(store, sync, photos)
+    val trips = TripRepository(store, sync)
     val catalog = CatalogRepository(store, api)
+    val destinations = DestinationRepository(api)
+    val areas = AreaRepository(api)
     val push = PushRepository(api, session)
     val auth = AuthRepository(session, api, store, sync, photos, push, onServerChanged = catalog::invalidate)
     val admin = AdminRepository(api, session)
@@ -56,6 +60,16 @@ class AppGraph {
             trips.observeTrips().map { list -> list.map { it.trip.id }.toSet() }.distinctUntilChanged()
                 .collect { ids -> runCatching { offlineMaps.retainOnly(ids) } }
         }
+        // Вход закончился — сам или выходом: напоминания прежнего аккаунта приходить не должны.
+        scope.launch {
+            session.user.collect { user -> if (user == null) runCatching { push.syncPending() } }
+        }
+    }
+
+    /** Доделывает отложенное: приложение вернулось на экран или появилась сеть. */
+    fun syncPending() {
+        sync.syncPending()
+        scope.launch { runCatching { push.syncPending() } }
     }
 
     companion object {
