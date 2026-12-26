@@ -106,5 +106,9 @@ Gradle `generateEnvironments` (`shared/build.gradle.kts`) превращает �
 - Версии библиотек — `gradle/libs.versions.toml`.
 - Экспериментальные API, разрешённые на весь модуль, перечислены в
   `shared/build.gradle.kts`.
-- В манифесте Android разрешён обмен по обычному HTTP: сервер разработки
-  работает в локальной сети без сертификата.
+- Обмен по обычному HTTP разрешён только отладочной сборке
+  (`androidApp/src/debug/AndroidManifest.xml`): сервер разработки работает в
+  локальной сети без сертификата. Релизной нужен адрес `https://`.
+- `testAndroidHostTest` сначала проверяет миграции локальной базы
+  (`verifySqlDelightMigration`). Как добавить новую — в
+  [data-layer.md](data-layer.md#изменение-таблиц).
