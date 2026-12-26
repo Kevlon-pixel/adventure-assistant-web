@@ -5,28 +5,40 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import com.tripplanner.data.PhotoStore
 import com.tripplanner.data.SessionStore
 import com.tripplanner.data.isLocalPhoto
+import com.tripplanner.data.symbolCount
 import com.tripplanner.model.Pace
 import com.tripplanner.model.TravelProfile
 import com.tripplanner.model.UserRole
 import com.tripplanner.res.Res
 import com.tripplanner.res.action_back
+import com.tripplanner.res.input_limit
 import com.tripplanner.res.pace_intense
 import com.tripplanner.res.pace_normal
 import com.tripplanner.res.pace_relaxed
@@ -35,8 +47,13 @@ import com.tripplanner.res.profile_foot
 import com.tripplanner.res.role_admin
 import com.tripplanner.res.role_moderator
 import com.tripplanner.res.role_user
+import com.tripplanner.res.unsent_discard
+import com.tripplanner.res.unsent_stay
+import com.tripplanner.res.unsent_text
+import com.tripplanner.res.unsent_title
 import com.tripplanner.ui.base.UiText
 import com.tripplanner.ui.base.resolve
+import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -108,6 +125,79 @@ fun MessageEffect(message: UiText?, snackbar: SnackbarHostState, onShown: () -> 
     }
 }
 
+/**
+ * Подсказка о пределе под полем ввода. Появляется, когда текст дошёл до предела: иначе
+ * непонятно, почему буквы больше не вводятся.
+ */
+internal fun limitHint(text: String, max: Int): (@Composable () -> Unit)? =
+    if (text.symbolCount() < max) null else ({ Text(stringResource(Res.string.input_limit, max)) })
+
+/**
+ * Перед выходом или сменой аккаунта остались неотправленные правки: без согласия пользователя
+ * они не стираются. Тексты по умолчанию — о выходе.
+ */
+@Composable
+internal fun UnsentEditsDialog(
+    onStay: () -> Unit,
+    onDiscard: () -> Unit,
+    text: String = stringResource(Res.string.unsent_text),
+    stay: String = stringResource(Res.string.unsent_stay),
+    discard: String = stringResource(Res.string.unsent_discard),
+) {
+    AlertDialog(
+        onDismissRequest = onStay,
+        title = { Text(stringResource(Res.string.unsent_title)) },
+        text = { Text(text) },
+        confirmButton = {
+            TextButton(onClick = onDiscard) {
+                Text(discard, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = { TextButton(onClick = onStay) { Text(stay) } },
+    )
+}
+
+/** С такого размера шрифта то, что обычно стоит в одну строку, в неё уже не помещается. */
+internal const val LARGE_FONT_SCALE = 1.3f
+
+/** Мельче половины размера слово не уменьшается: длинная ссылка стала бы нечитаемой, лучше её перенести. */
+private const val MIN_WORD_SCALE = 0.5f
+
+/**
+ * Не даёт крупному шрифту разорвать слово: если самое длинное слово шире отведённого места,
+ * текст уменьшается целиком. Пока слова помещаются, ничего не меняется.
+ *
+ * @param texts сам текст, а в ряду подписей — весь ряд, чтобы размер у них был один
+ * @param style стиль, которым этот текст написан
+ */
+@Composable
+internal fun Modifier.keepWordsWhole(texts: List<String>, style: TextStyle = LocalTextStyle.current): Modifier {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val longestWord = remember(texts, style, density) {
+        texts.flatMap { it.split(' ') }.maxOf { measurer.measure(it, style, softWrap = false).size.width }
+    }
+    return layout { measurable, constraints ->
+        val scale = if (longestWord > constraints.maxWidth) constraints.maxWidth.toFloat() / longestWord else 1f
+        if (scale == 1f || scale < MIN_WORD_SCALE) {
+            val text = measurable.measure(constraints)
+            layout(text.width, text.height) { text.place(0, 0) }
+        } else {
+            val text = measurable.measure(Constraints(maxWidth = longestWord))
+            layout(
+                constraints.constrainWidth((text.width * scale).roundToInt()),
+                constraints.constrainHeight((text.height * scale).roundToInt()),
+            ) {
+                text.placeWithLayer(0, 0) {
+                    scaleX = scale
+                    scaleY = scale
+                    transformOrigin = TransformOrigin(0f, 0f)
+                }
+            }
+        }
+    }
+}
+
 /** Раздел экрана: заголовок, необязательное пояснение и содержимое. */
 @Composable
 internal fun Section(title: String, hint: String? = null, content: @Composable () -> Unit) {
@@ -133,6 +223,3 @@ internal fun Hint(text: String) {
  * а верхнюю панель состояния учитывает сама шапка вкладки.
  */
 val TabInsets = WindowInsets(0, 0, 0, 0)
-
-/** Подпись для экранного диктора у элемента, чей видимый текст — один знак. */
-fun Modifier.semanticsLabel(label: String): Modifier = semantics { contentDescription = label }

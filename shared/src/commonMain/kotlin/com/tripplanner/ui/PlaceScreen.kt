@@ -34,6 +34,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -151,7 +152,7 @@ fun PlaceScreen(
     MessageEffect(state.message, snackbar, model::messageShown)
     val place = state.place.value
     var choosingTrip by remember { mutableStateOf(false) }
-    var choosingMap by remember { mutableStateOf(false) }
+    var choosingMap by rememberSaveable { mutableStateOf(false) }
     val scroll = rememberScrollState()
     // Название в шапке появляется, когда крупное название уже уехало вверх.
     val titleInBar by remember { derivedStateOf { scroll.value > TITLE_SCROLL_PX } }
@@ -211,7 +212,7 @@ fun PlaceScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    state.category?.let { MetaPill(it.knownGroup.icon, it.name) }
+                    state.category?.let { MetaPill(it.icon, it.name) }
                     place.city?.let { MetaPill(Icons.Default.Place, it) }
                     MetaPill(ClockIcon, formatDuration(place.visitDurationMin))
                 }
@@ -343,6 +344,7 @@ private fun FactRow(fact: PlaceFact) {
             for (line in fact.lines) {
                 Text(
                     line,
+                    Modifier.keepWordsWhole(listOf(line), MaterialTheme.typography.bodyLarge),
                     style = MaterialTheme.typography.bodyLarge,
                     color = if (link != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 )

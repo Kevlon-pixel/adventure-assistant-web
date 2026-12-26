@@ -16,7 +16,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
@@ -126,6 +128,7 @@ class CatalogViewModel(
             }
             Page(page.items, hasMore = offset + page.items.size < page.total)
         },
+        key = { it.id },
         read = { current.places },
         publish = { list -> update { it.copy(places = list) } },
         onPageError = ::showError,
@@ -365,7 +368,13 @@ internal fun CategoryFilterSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(stringResource(Res.string.catalog_categories), style = MaterialTheme.typography.titleLarge)
-            CategoryGroupChips(categories, selected, onToggle)
+            // При крупном шрифте категории не помещаются: прокручиваются они, а кнопки остаются на виду.
+            CategoryGroupChips(
+                categories,
+                selected,
+                onToggle,
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+            )
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onClear, enabled = selected.isNotEmpty()) {
                     Text(stringResource(Res.string.action_reset))
