@@ -13,7 +13,9 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.tripplanner.AppGraph
 import com.tripplanner.data.PushTokenSource
+import com.tripplanner.data.PushUnavailableException
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
@@ -25,6 +27,16 @@ class FirebaseTokenSource : PushTokenSource {
         FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
             // Сбой (нет сервисов Google, нет сети) — не ошибка приложения: токена просто нет.
             continuation.resume(if (task.isSuccessful) task.result else null)
+        }
+    }
+
+    override suspend fun reset() = suspendCancellableCoroutine { continuation ->
+        FirebaseMessaging.getInstance().deleteToken().addOnCompleteListener { task ->
+            if (task.isSuccessful) {
+                continuation.resume(Unit)
+            } else {
+                continuation.resumeWithException(task.exception ?: PushUnavailableException())
+            }
         }
     }
 }
@@ -52,6 +64,7 @@ class PlannerMessagingService : FirebaseMessagingService() {
      * поэтому оно выглядит одинаково, открыто приложение или нет.
      */
     override fun onMessageReceived(message: RemoteMessage) {
+        if (!AppGraph.instance.push.accepting) return
         val title = message.data["title"] ?: return
         val body = message.data["body"]
         // Одному пункту расписания соответствует одно уведомление: повторное сообщение

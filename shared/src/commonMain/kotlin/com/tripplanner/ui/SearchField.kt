@@ -4,7 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -21,7 +21,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,14 +43,15 @@ internal fun SearchField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.surfaceContainerLow,
 ) {
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = modifier.height(SEARCH_HEIGHT),
+        color = color,
+        modifier = modifier.heightIn(min = SEARCH_HEIGHT),
     ) {
         Row(
-            modifier = Modifier.padding(start = 14.dp, end = 6.dp),
+            modifier = Modifier.padding(start = 14.dp, end = if (value.isEmpty()) 14.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -63,7 +68,11 @@ internal fun SearchField(
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                modifier = Modifier.weight(1f),
+                // Подсказка пропадает с первой буквой, а подпись для экранного диктора нужна всегда.
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = SEARCH_HEIGHT)
+                    .semantics { contentDescription = placeholder },
                 decorationBox = { field ->
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (value.isEmpty()) {
@@ -81,7 +90,10 @@ internal fun SearchField(
             )
             if (value.isNotEmpty()) {
                 Box(
-                    modifier = Modifier.size(32.dp).clip(CircleShape).clickable { onValueChange("") },
+                    modifier = Modifier
+                        .size(SEARCH_HEIGHT)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button) { onValueChange("") },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -96,4 +108,5 @@ internal fun SearchField(
     }
 }
 
-private val SEARCH_HEIGHT = 44.dp
+/** Не меньше 48 dp: и в поле, и в крестик должно быть легко попасть. */
+private val SEARCH_HEIGHT = 48.dp

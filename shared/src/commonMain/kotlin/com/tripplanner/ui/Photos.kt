@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -68,7 +69,8 @@ fun PhotoButtons(enabled: Boolean, onPicked: (files: List<PlatformFile>, fromCam
  * Лента фотографий.
  *
  * @param onClick открыть снимок целиком
- * @param onRemove убрать снимок; если задано, на каждом снимке появляется крестик
+ * @param onRemove убрать снимок; если задано, на каждом снимке появляется крестик, а [size] должен
+ *   быть не меньше [REMOVABLE_PHOTO_SIZE]
  * @param loading в конце ленты переливается заготовка — новые снимки ещё обрабатываются
  */
 @Composable
@@ -93,22 +95,27 @@ fun PhotoStrip(
                         .then(if (onClick != null) Modifier.clickable { onClick(photo) } else Modifier),
                 )
                 if (onRemove != null) {
-                    // Тёмная подложка под крестиком: он должен читаться на любом снимке.
+                    // Нажимается область больше самого крестика: в мелкую цель трудно попасть.
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(4.dp)
-                            .size(24.dp)
-                            .background(Color.Black.copy(alpha = 0.55f), CircleShape)
-                            .clickable { onRemove(photo) },
-                        contentAlignment = Alignment.Center,
+                            .size(REMOVE_TOUCH_SIZE)
+                            .clickable(role = Role.Button) { onRemove(photo) }
+                            .padding(4.dp),
+                        contentAlignment = Alignment.TopEnd,
                     ) {
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = stringResource(Res.string.photo_remove),
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp),
-                        )
+                        // Тёмная подложка под крестиком: он должен читаться на любом снимке.
+                        Box(
+                            modifier = Modifier.size(24.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = stringResource(Res.string.photo_remove),
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -120,6 +127,11 @@ fun PhotoStrip(
         }
     }
 }
+
+private val REMOVE_TOUCH_SIZE = 48.dp
+
+/** Снимок с крестиком: область нажатия крестика занимает не больше четверти снимка. */
+internal val REMOVABLE_PHOTO_SIZE = 96.dp
 
 /** Снимок во весь экран; закрывается нажатием. */
 @Composable

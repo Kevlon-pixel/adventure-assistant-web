@@ -51,6 +51,8 @@ import com.tripplanner.res.auth_server_warning
 import com.tripplanner.res.auth_subtitle_login
 import com.tripplanner.res.auth_subtitle_register
 import com.tripplanner.res.auth_title_register
+import com.tripplanner.res.switch_account_discard
+import com.tripplanner.res.switch_account_text
 import com.tripplanner.ui.base.StateViewModel
 import com.tripplanner.ui.base.UiText
 import com.tripplanner.ui.base.resolve
@@ -61,6 +63,8 @@ import org.jetbrains.compose.resources.stringResource
  * @property serverUrl сервер, на который пойдёт вход
  * @property serverDraft адрес, который вводят вручную; null — окно ввода закрыто
  * @property adoptsGuestData на устройстве лежат поездки гостя: вход перенесёт их в аккаунт
+ * @property confirmingDiscard на устройстве есть неотправленные правки другого аккаунта: войти можно,
+ *   только согласившись их потерять
  * @property done вход выполнен — экрану пора закрыться
  */
 data class AuthState(
@@ -72,6 +76,7 @@ data class AuthState(
     val serverDraft: String? = null,
     val adoptsGuestData: Boolean = false,
     val loading: Boolean = false,
+    val confirmingDiscard: Boolean = false,
     val done: Boolean = false,
     val error: UiText? = null,
 ) {
@@ -94,17 +99,18 @@ class AuthViewModel(private val auth: AuthRepository, private val session: Sessi
 
     fun edit(change: AuthState.() -> AuthState) = update { it.change() }
 
-    fun submit() {
+    /** @param discardUnsent пользователь согласился потерять правки прежнего аккаунта */
+    fun submit(discardUnsent: Boolean = false) {
         val form = current
         if (!form.canSubmit) return
-        update { it.copy(loading = true, error = null) }
+        update { it.copy(loading = true, confirmingDiscard = false, error = null) }
         launch(onError = { e -> update { it.copy(loading = false, error = e.toUiText()) } }) {
-            if (form.registering) {
-                auth.register(form.email, form.password, form.displayName)
+            val done = if (form.registering) {
+                auth.register(form.email, form.password, form.displayName, discardUnsent)
             } else {
-                auth.login(form.email, form.password)
+                auth.login(form.email, form.password, discardUnsent)
             }
-            update { it.copy(loading = false, done = true) }
+            update { it.copy(loading = false, done = done, confirmingDiscard = !done) }
         }
     }
 
@@ -205,7 +211,7 @@ fun AuthScreen(
 
         state.error?.let { Text(it.resolve(), color = MaterialTheme.colorScheme.error) }
 
-        Button(onClick = model::submit, enabled = state.canSubmit, modifier = Modifier.fillMaxWidth()) {
+        Button(onClick = { model.submit() }, enabled = state.canSubmit, modifier = Modifier.fillMaxWidth()) {
             if (state.loading) {
                 CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             } else {
@@ -233,15 +239,29 @@ fun AuthScreen(
     }
     }
 
+    if (state.confirmingDiscard) {
+        UnsentEditsDialog(
+            onStay = { model.edit { copy(confirmingDiscard = false) } },
+            onDiscard = { model.submit(discardUnsent = true) },
+            text = stringResource(Res.string.switch_account_text),
+            stay = stringResource(Res.string.action_cancel),
+            discard = stringResource(Res.string.switch_account_discard),
+        )
+    }
+
     state.serverDraft?.let { draft ->
         AlertDialog(
             onDismissRequest = { model.edit { copy(serverDraft = null) } },
             title = { Text(stringResource(Res.string.auth_server_address)) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { model.edit { copy(serverDraft = it) } },
+                        label = { Text(stringResource(Res.string.auth_server_address)) },
                         supportingText = { Text(stringResource(Res.string.auth_server_hint)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),

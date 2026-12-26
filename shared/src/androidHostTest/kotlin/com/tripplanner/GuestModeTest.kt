@@ -91,7 +91,7 @@ class GuestModeTest {
 
         // Фоновая синхронизация отключена (область уже отменена): тест вызывает её сам.
         val sync = SyncManager(store, api, session, photos, CoroutineScope(Job().apply { cancel() }))
-        val trips = TripRepository(store, sync, photos)
+        val trips = TripRepository(store, sync)
         val auth = AuthRepository(session, api, store, sync, photos, PushRepository(api, session, settings))
 
         suspend fun tripTitles(): List<String> = trips.observeTrips().first().map { it.trip.title }
@@ -198,10 +198,54 @@ class GuestModeTest {
         assertEquals(listOf("Калининград"), env.tripTitles())
 
         env.session.clear()
-        env.auth.login("boris@example.com", "secret-password")
+        assertFalse(env.auth.login("boris@example.com", "secret-password"))
+        assertTrue(env.auth.login("boris@example.com", "secret-password", discardUnsent = true))
         // В чужой аккаунт поездки попасть не должны.
         assertTrue(env.tripTitles().isEmpty())
         assertEquals("boris", env.session.dataOwnerId)
+    }
+
+    @Test
+    fun anotherAccountDoesNotEraseUnsentEditsWithoutConsent() = runTest {
+        val env = Env()
+        env.auth.login("anna@example.com", "secret-password")
+        env.session.expire()
+        env.trips.saveTrip(null, "Калининград", "", start, start)
+        env.calls.clear()
+
+        assertFalse(env.auth.login("boris@example.com", "secret-password"))
+
+        // Данные целы, нового входа нет ни на устройстве, ни на сервере.
+        assertEquals(listOf("Калининград"), env.tripTitles())
+        assertEquals("anna", env.session.dataOwnerId)
+        assertNull(env.session.user.value)
+        assertNull(env.session.accessToken)
+        assertNull(env.session.refreshToken)
+        assertEquals(listOf("POST /auth/login", "POST /auth/logout"), env.calls)
+
+        // Регистрация спрашивает до запроса: лишний аккаунт на сервере не появляется.
+        env.calls.clear()
+        assertFalse(env.auth.register("vera@example.com", "secret-password", "Вера"))
+        assertTrue(env.calls.isEmpty())
+
+        // Прежний аккаунт забирает свои правки без вопросов.
+        assertTrue(env.auth.login("anna@example.com", "secret-password"))
+        assertEquals(listOf("Калининград"), env.tripTitles())
+    }
+
+    @Test
+    fun anotherAccountSignsInAtOnceWhenNothingCanBeLost() = runTest {
+        val env = Env()
+        env.auth.login("anna@example.com", "secret-password")
+        env.trips.saveTrip(null, "Калининград", "", start, start)
+        env.sync.syncNow()
+        env.session.expire()
+
+        assertTrue(env.auth.login("boris@example.com", "secret-password"))
+
+        assertTrue(env.tripTitles().isEmpty())
+        assertEquals("boris", env.session.dataOwnerId)
+        assertFalse(env.session.expired.value)
     }
 
     @Test

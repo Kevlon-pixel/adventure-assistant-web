@@ -26,7 +26,20 @@ import kotlinx.coroutines.test.runTest
 
 /** Регистрация устройства для напоминаний: что и когда приложение сообщает серверу. */
 class PushRepositoryTest {
-    private class Env(online: () -> Boolean = { true }, source: PushTokenSource? = PushTokenSource { "token-1" }) {
+    /** Служба уведомлений: после сброса выдаёт следующий токен. */
+    private class FakeTokens(private val works: Boolean = true) : PushTokenSource {
+        var number = 1
+        var resetFails = false
+
+        override suspend fun token(): String? = if (works) "token-$number" else null
+
+        override suspend fun reset() {
+            if (resetFails) throw IOException("offline")
+            number++
+        }
+    }
+
+    private class Env(online: () -> Boolean = { true }, source: PushTokenSource? = FakeTokens()) {
         val registered = mutableListOf<DeviceRegistration>()
         val unregistered = mutableListOf<String?>()
         val settings = MapSettings()
@@ -35,7 +48,7 @@ class PushRepositoryTest {
             saveTokens(TokenPair("access", "refresh"))
             saveUser(User("user-1", "a@example.com", "Анна", "user"))
         }
-        private val engine = MockEngine { request ->
+        val engine = MockEngine { request ->
             if (!online()) throw IOException("offline")
             when (request.method) {
                 HttpMethod.Put -> registered += AppJson.decodeFromString(
@@ -108,7 +121,7 @@ class PushRepositoryTest {
         assertFalse(offline.push.enabled.value)
 
         // Служба уведомлений не выдала токен — включить нельзя, и на сервер ничего не уходит.
-        val noToken = Env(source = PushTokenSource { null })
+        val noToken = Env(source = FakeTokens(works = false))
         assertFailsWith<PushUnavailableException> { noToken.push.enable() }
         assertFalse(noToken.push.enabled.value)
         assertTrue(noToken.registered.isEmpty())
@@ -144,6 +157,96 @@ class PushRepositoryTest {
         // При отключении снимается с регистрации уже новый токен.
         env.push.disable()
         assertEquals(listOf<String?>("token-2"), env.unregistered)
+    }
+
+    @Test
+    fun disablingOfflineIsFinishedWhenNetworkReturns() = runTest {
+        var online = true
+        val env = Env(online = { online })
+        env.push.enable()
+        assertTrue(env.push.accepting)
+
+        online = false
+        env.push.disable()
+        assertFalse(env.push.enabled.value)
+        // Сервер ещё шлёт напоминания, но показывать их уже нельзя.
+        assertFalse(env.push.accepting)
+        env.push.syncPending()
+        assertTrue(env.unregistered.isEmpty())
+
+        // Приложение за это время перезапустили.
+        online = true
+        val restarted = PushRepository(Api(env.session, createHttpClient(env.engine)), env.session, env.settings)
+        restarted.syncPending()
+        restarted.syncPending()
+        assertEquals(listOf<String?>("token-1"), env.unregistered)
+    }
+
+    @Test
+    fun enablingAgainCancelsPendingRemoval() = runTest {
+        var online = true
+        val env = Env(online = { online })
+        env.push.enable()
+        online = false
+        env.push.disable()
+
+        online = true
+        env.push.enable()
+        env.push.syncPending()
+
+        assertTrue(env.unregistered.isEmpty())
+        assertEquals(2, env.registered.size)
+        assertTrue(env.push.accepting)
+    }
+
+    @Test
+    fun tokenOfUnreachableAccountIsRevokedBeforeNextAccountUsesTheDevice() = runTest {
+        var online = true
+        val tokens = FakeTokens()
+        val env = Env(online = { online }, source = tokens)
+        env.push.enable()
+
+        // Выход без сети: снять устройство не удалось, отозвать токен — тоже.
+        online = false
+        tokens.resetFails = true
+        env.push.unregister()
+        env.session.clear()
+        assertFalse(env.push.accepting)
+        assertFailsWith<IOException> { env.push.syncPending() }
+
+        // Вошёл другой человек, а прежний токен ещё действует: регистрировать его рано.
+        online = true
+        env.session.saveTokens(TokenPair("access", "refresh"))
+        env.session.saveUser(User("user-2", "b@example.com", "Борис", "user"))
+        assertFailsWith<IOException> { env.push.syncRegistration() }
+        assertFalse(env.push.accepting)
+        assertEquals(1, env.registered.size)
+
+        tokens.resetFails = false
+        env.push.syncPending()
+        assertEquals(listOf("token-1", "token-2"), env.registered.map { it.token })
+        assertTrue(env.push.accepting)
+        // Подтверждённую регистрацию появление сети не повторяет.
+        env.push.syncPending()
+        assertEquals(2, env.registered.size)
+    }
+
+    @Test
+    fun expiredSessionRevokesTheTokenAndNextLoginRestoresReminders() = runTest {
+        val tokens = FakeTokens()
+        val env = Env(source = tokens)
+        env.push.enable()
+
+        env.session.expire()
+        assertFalse(env.push.accepting)
+        env.push.syncPending()
+        env.push.syncPending()
+        assertEquals(2, tokens.number)
+
+        env.session.saveUser(User("user-1", "a@example.com", "Анна", "user"))
+        env.push.syncRegistration()
+        assertEquals("token-2", env.registered.last().token)
+        assertTrue(env.push.accepting)
     }
 
     @Test

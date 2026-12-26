@@ -61,9 +61,15 @@ class SessionStore(private val settings: Settings = Settings()) {
     val accessToken: String? get() = settings.getStringOrNull(KEY_ACCESS)
     val refreshToken: String? get() = settings.getStringOrNull(KEY_REFRESH)
 
+    private val _expired = MutableStateFlow(settings.getBoolean(KEY_EXPIRED, false))
+
+    /** Вход закончился не по воле пользователя, и он об этом ещё не знает. */
+    val expired: StateFlow<Boolean> = _expired.asStateFlow()
+
     fun saveTokens(tokens: TokenPair) {
         settings.putString(KEY_ACCESS, tokens.accessToken)
         settings.putString(KEY_REFRESH, tokens.refreshToken)
+        expiredShown()
     }
 
     fun saveUser(user: User) {
@@ -71,7 +77,21 @@ class SessionStore(private val settings: Settings = Settings()) {
         _user.value = user
     }
 
+    /** Сервер больше не признаёт этот вход. Поездки аккаунта остаются на устройстве. */
+    fun expire() {
+        clear()
+        settings.putBoolean(KEY_EXPIRED, true)
+        _expired.value = true
+    }
+
+    /** Пользователь узнал, что вход закончился. */
+    fun expiredShown() {
+        settings.remove(KEY_EXPIRED)
+        _expired.value = false
+    }
+
     fun clear() {
+        expiredShown()
         settings.remove(KEY_ACCESS)
         settings.remove(KEY_REFRESH)
         settings.remove(KEY_USER)
@@ -89,6 +109,7 @@ class SessionStore(private val settings: Settings = Settings()) {
         const val KEY_ACCESS = "access_token"
         const val KEY_REFRESH = "refresh_token"
         const val KEY_USER = "user"
+        const val KEY_EXPIRED = "session_expired"
         const val KEY_DATA_OWNER = "data_owner"
         const val KEY_GUEST_INTERESTS = "guest_interests"
     }

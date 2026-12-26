@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -40,6 +42,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.tripplanner.data.MAX_NOTE_PHOTOS
+import com.tripplanner.data.MAX_NOTE_TEXT_LENGTH
+import com.tripplanner.data.symbolCount
 import com.tripplanner.model.TripNote
 import com.tripplanner.res.Res
 import com.tripplanner.res.action_cancel
@@ -53,6 +57,7 @@ import com.tripplanner.res.notes_empty
 import com.tripplanner.res.notes_empty_hint
 import com.tripplanner.res.notes_new
 import com.tripplanner.res.notes_read_failed
+import com.tripplanner.res.notes_text
 import com.tripplanner.res.plan_tab_reopen
 import org.jetbrains.compose.resources.stringResource
 
@@ -106,7 +111,7 @@ internal fun NotesTab(state: TripState, model: TripViewModel) {
                 if (state.draftPhotos.isNotEmpty() || (state.importingPhotos && edit == null)) {
                     PhotoStrip(
                         photos = state.draftPhotos,
-                        size = 64.dp,
+                        size = REMOVABLE_PHOTO_SIZE,
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
                         onClick = { viewing = it },
                         onRemove = model::removeDraftPhoto,
@@ -116,7 +121,8 @@ internal fun NotesTab(state: TripState, model: TripViewModel) {
                 TextField(
                     value = state.draftText,
                     onValueChange = model::setDraftText,
-                    placeholder = { Text(stringResource(Res.string.notes_new)) },
+                    label = { Text(stringResource(Res.string.notes_new)) },
+                    supportingText = limitHint(state.draftText, MAX_NOTE_TEXT_LENGTH),
                     maxLines = 4,
                     // Поле без рамки и подчёркивания: его границы задаёт сама плашка.
                     colors = TextFieldDefaults.colors(
@@ -220,12 +226,25 @@ private fun NoteEditDialog(edit: NoteEdit, importing: Boolean, model: TripViewMo
         onDismissRequest = model::cancelNoteEdit,
         title = { Text(stringResource(Res.string.notes_dialog_title)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(value = edit.text, onValueChange = model::setNoteText, minLines = 3)
+            // На повёрнутом экране не помещается и короткая заметка: прокручивается всё окно.
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                OutlinedTextField(
+                    value = edit.text,
+                    onValueChange = model::setNoteText,
+                    label = { Text(stringResource(Res.string.notes_text)) },
+                    supportingText = limitHint(edit.text, MAX_NOTE_TEXT_LENGTH),
+                    isError = edit.text.symbolCount() > MAX_NOTE_TEXT_LENGTH,
+                    minLines = 3,
+                    // Длинный текст прокручивается внутри поля, чтобы снимки и кнопки были рядом.
+                    maxLines = 8,
+                )
                 if (edit.photos.isNotEmpty() || importing) {
                     PhotoStrip(
                         photos = edit.photos,
-                        size = 64.dp,
+                        size = REMOVABLE_PHOTO_SIZE,
                         onClick = onViewPhoto,
                         onRemove = model::removeNotePhoto,
                         loading = importing,

@@ -2,19 +2,24 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Чтобы отправить накопленные правки, как только появится сеть. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- С Android 13 показывать уведомления можно только с разрешения пользователя. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- usesCleartextTraffic: сервер разработки доступен по обычному HTTP в локальной сети. -->
+    <!-- Токены, база и фотографии не покидают устройство: поездки аккаунта вернёт сервер после входа.
+         allowBackup отключает копию в облако, а перенос на новый телефон с Android 12 —
+         только dataExtractionRules. Обычный HTTP разрешён лишь в отладочной сборке,
+         см. src/debug/AndroidManifest.xml. -->
     <application
         android:name=".PlannerApp"
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar"
-        android:usesCleartextTraffic="true">
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
             android:name=".MainActivity"
             android:exported="true"

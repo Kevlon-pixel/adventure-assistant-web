@@ -2,6 +2,7 @@ package com.tripplanner
 
 import com.russhwolf.settings.MapSettings
 import com.tripplanner.data.Api
+import com.tripplanner.data.ApiException
 import com.tripplanner.data.SessionStore
 import com.tripplanner.data.createHttpClient
 import com.tripplanner.data.createImageHttpClient
@@ -16,13 +17,16 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 
 /** Загрузка картинок: изображения своего сервера запрашиваются с токеном, чужие — без. */
 class ImageClientTest {
     /** [validToken] — токен доступа, который сервер сейчас принимает. */
-    private class Env(validToken: String = "access", private val refreshWorks: Boolean = true) {
+    private class Env(validToken: String = "access", private val refreshStatus: HttpStatusCode = HttpStatusCode.OK) {
         val requests = mutableListOf<Pair<String, String?>>()
         var accepted = validToken
         val session = SessionStore(MapSettings()).apply {
@@ -34,14 +38,16 @@ class ImageClientTest {
             val auth = request.headers[HttpHeaders.Authorization]
             requests += request.url.toString() to auth
             when {
-                request.url.encodedPath.endsWith("/auth/refresh") -> if (refreshWorks) {
+                request.url.encodedPath.endsWith("/auth/refresh") -> if (refreshStatus == HttpStatusCode.OK) {
                     accepted = "fresh"
                     respond("""{"access_token":"fresh","refresh_token":"refresh-2"}""", HttpStatusCode.OK, json)
                 } else {
-                    respond("""{"detail":"expired"}""", HttpStatusCode.Unauthorized, json)
+                    respond("""{"detail":"expired"}""", refreshStatus, json)
                 }
                 request.url.host != "server" -> respond("public image")
                 auth == "Bearer $accepted" -> respond("private image")
+                // Фотография каталога видна и гостю, но плохой токен — отказ и для неё.
+                auth == null && request.url.encodedPath.startsWith("/media/catalog/") -> respond("catalog image")
                 else -> respond("", HttpStatusCode.Unauthorized)
             }
         }
@@ -87,12 +93,34 @@ class ImageClientTest {
 
     @Test
     fun imageStaysUnavailableWhenSessionCannotBeRefreshed() = runTest {
-        val env = Env(validToken = "other", refreshWorks = false)
+        val env = Env(validToken = "other", refreshStatus = HttpStatusCode.Unauthorized)
 
         assertEquals(HttpStatusCode.Unauthorized, env.images.get("http://server/media/u/1.jpg").status)
 
-        // Один запрос, одна попытка обновить токены — и всё: зацикливаться незачем.
-        assertEquals(2, env.requests.size)
+        // Запрос, одна попытка обновить токены, запрос гостем — и всё: зацикливаться незачем.
+        assertEquals(3, env.requests.size)
         assertNull(env.requests.last().second)
+        assertTrue(env.session.expired.value)
+    }
+
+    @Test
+    fun catalogImageStaysVisibleAfterSessionEnds() = runTest {
+        val env = Env(validToken = "other", refreshStatus = HttpStatusCode.Unauthorized)
+
+        assertEquals("catalog image", env.images.get("http://server/media/catalog/1.jpg").bodyAsText())
+
+        assertEquals(listOf("Bearer access", null, null), env.requests.map { it.second })
+        assertNull(env.session.accessToken)
+    }
+
+    @Test
+    fun temporaryRefreshFailureKeepsTheSession() = runTest {
+        val env = Env(validToken = "other", refreshStatus = HttpStatusCode.ServiceUnavailable)
+
+        assertFailsWith<ApiException> { env.images.get("http://server/media/catalog/1.jpg") }
+
+        assertEquals("access", env.session.accessToken)
+        assertEquals("refresh", env.session.refreshToken)
+        assertFalse(env.session.expired.value)
     }
 }

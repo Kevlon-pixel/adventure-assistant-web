@@ -29,6 +29,8 @@ data class Page<T>(val items: List<T>, val hasMore: Boolean)
  * Поиск с подгрузкой страниц: общая часть каталога и списка пользователей.
  *
  * @param fetch запрашивает страницу; условия поиска читает сам из состояния своей модели
+ * @param key чем строки отличаются друг от друга: выдача на сервере меняется между запросами, и
+ *   следующая страница может начаться с уже показанного — второй раз оно в список не попадает
  * @param publish записывает новое состояние списка
  * @param onPageError сбой подгрузки следующей страницы — о нём сообщают всплывающей плашкой
  */
@@ -36,17 +38,21 @@ class PagedLoader<T>(
     private val scope: CoroutineScope,
     private val pageSize: Int,
     private val fetch: suspend (offset: Int, limit: Int) -> Page<T>,
+    private val key: (T) -> Any,
     private val read: () -> PagedList<T>,
     private val publish: (PagedList<T>) -> Unit,
     private val onPageError: (Throwable) -> Unit,
 ) {
     private var job: Job? = null
 
+    /** Сколько строк уже отдал сервер. Показанных может быть меньше: повторы убраны. */
+    private var received = 0
+
     /** Начинает поиск заново. [debounce] — подождать, не наберёт ли пользователь ещё букву. */
     fun reload(debounce: Boolean = false) = load(offset = 0, debounce = debounce)
 
     fun loadMore() {
-        if (read().canLoadMore) load(offset = read().items.size, debounce = false)
+        if (read().canLoadMore) load(offset = received, debounce = false)
     }
 
     private fun load(offset: Int, debounce: Boolean) {
@@ -62,7 +68,14 @@ class PagedLoader<T>(
             try {
                 val page = fetch(offset, pageSize)
                 val before = if (offset == 0) emptyList() else read().items
-                publish(read().copy(items = before + page.items, loading = false, hasMore = page.hasMore))
+                received = offset + page.items.size
+                publish(
+                    read().copy(
+                        items = (before + page.items).distinctBy(key),
+                        loading = false,
+                        hasMore = page.hasMore,
+                    ),
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

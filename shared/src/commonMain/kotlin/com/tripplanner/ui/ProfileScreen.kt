@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.tripplanner.AppGraph
+import com.tripplanner.data.ApiException
 import com.tripplanner.data.AuthRepository
 import com.tripplanner.data.CatalogRepository
 import com.tripplanner.data.DEFAULT_REMINDER_LEAD_MIN
@@ -54,6 +56,7 @@ import com.tripplanner.data.MapStyle
 import com.tripplanner.data.PushRepository
 import com.tripplanner.data.REMINDER_LEAD_OPTIONS
 import com.tripplanner.data.SessionStore
+import com.tripplanner.data.withoutDeleted
 import com.tripplanner.model.Category
 import com.tripplanner.model.GeoPoint
 import com.tripplanner.model.User
@@ -89,6 +92,9 @@ import com.tripplanner.ui.base.UiText
 import com.tripplanner.ui.base.ready
 import com.tripplanner.ui.base.toUiText
 import com.tripplanner.ui.base.uiText
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -110,6 +116,10 @@ data class ProfileState(
     val mapStyle: MapStyle = MapStyle.Standard,
     /** Что показать на образце при выборе вида карты; null — показать нечего, каталог недоступен. */
     val mapPreview: GeoPoint? = null,
+    /** true, пока правки отправляются перед выходом и вход завершается. */
+    val loggingOut: Boolean = false,
+    /** Отправить удалось не всё: выйти можно, только согласившись потерять остальное. */
+    val confirmingDiscard: Boolean = false,
     val message: UiText? = null,
 )
 
@@ -127,9 +137,26 @@ class ProfileViewModel(
         reminderLeadMin = push.leadMin.value,
     ),
 ) {
+    /** Выбор, который ещё не сохранён; null — показаны действительные интересы. */
+    private var wantedInterests: List<String>? = null
+    private var savingInterests: Job? = null
+
     init {
-        viewModelScope.launch { session.user.collect { user -> update { it.copy(user = user) } } }
-        viewModelScope.launch { auth.interests.collect { list -> update { it.copy(interests = list) } } }
+        viewModelScope.launch {
+            session.user.collect { user ->
+                // Пользователь сменился: несохранённый выбор прежнего новому не достаётся.
+                if (user?.id != current.user?.id) {
+                    wantedInterests = null
+                    update { it.copy(interests = auth.currentInterests) }
+                }
+                update { it.copy(user = user) }
+            }
+        }
+        viewModelScope.launch {
+            // Поток может отдать промежуточный список уже после сохранения следующего, поэтому
+            // он только сообщает об изменении, а берутся действующие интересы.
+            auth.interests.collect { if (wantedInterests == null) update { it.copy(interests = auth.currentInterests) } }
+        }
         viewModelScope.launch { push.enabled.collect { on -> update { it.copy(pushEnabled = on) } } }
         viewModelScope.launch { push.leadMin.collect { lead -> update { it.copy(reminderLeadMin = lead) } } }
         viewModelScope.launch { mapPreferences.style.collect { style -> update { it.copy(mapStyle = style) } } }
@@ -139,6 +166,8 @@ class ProfileViewModel(
             update { it.copy(mapPreview = GeoPoint(city.lat, city.lon)) }
         }
         loadCategories()
+        // Категории правили либо приложение перешло на другой сервер — справочник устарел.
+        viewModelScope.launch { catalog.version.drop(1).collect { loadCategories() } }
         // Роль и интересы могли измениться на другом устройстве; без сети остаётся сохранённый профиль.
         if (session.user.value != null) viewModelScope.launch { runCatching { auth.refreshProfile() } }
     }
@@ -151,10 +180,40 @@ class ProfileViewModel(
         }
     }
 
+    /**
+     * Выбор виден сразу, а сохраняется по одному запросу за раз: следующий уходит с последним
+     * выбором, поэтому быстрые нажатия друг друга не затирают.
+     */
     fun toggleInterest(slug: String) {
         val interests = current.interests
         val updated = if (slug in interests) interests - slug else interests + slug
-        launch(::showError) { auth.updateInterests(updated) }
+        wantedInterests = updated
+        update { it.copy(interests = updated) }
+        if (savingInterests?.isActive != true) savingInterests = viewModelScope.launch { saveInterests() }
+    }
+
+    private suspend fun saveInterests() {
+        while (true) {
+            val wanted = wantedInterests ?: return
+            val failure = try {
+                auth.updateInterests(wanted.withoutDeleted(current.categories.value))
+                null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                e
+            }
+            // Пока шёл запрос, выбор изменили: важен только последний.
+            if (wantedInterests != wanted) continue
+            wantedInterests = null
+            update { it.copy(interests = auth.currentInterests) }
+            if (failure != null) {
+                showError(failure)
+                // Выбранную категорию могли только что удалить: свежий справочник её отсеет.
+                if (failure is ApiException && failure.status == STATUS_INVALID) loadCategories()
+            }
+            return
+        }
     }
 
     fun setPush(enabled: Boolean) {
@@ -180,11 +239,23 @@ class ProfileViewModel(
 
     fun messageShown() = update { it.copy(message = null) }
 
-    fun logout() {
-        viewModelScope.launch { auth.logout() }
+    /** @param discardUnsent пользователь согласился потерять неотправленные правки */
+    fun logout(discardUnsent: Boolean = false) {
+        if (current.loggingOut) return
+        update { it.copy(loggingOut = true, confirmingDiscard = false) }
+        launch(onError = { e -> update { it.copy(loggingOut = false, message = e.toUiText()) } }) {
+            val done = auth.logout(discardUnsent)
+            update { it.copy(loggingOut = false, confirmingDiscard = !done) }
+        }
     }
 
+    fun stay() = update { it.copy(confirmingDiscard = false) }
+
     private fun showError(error: Throwable) = update { it.copy(message = error.toUiText()) }
+
+    private companion object {
+        const val STATUS_INVALID = 422
+    }
 }
 
 /**
@@ -204,8 +275,8 @@ internal fun ProfileTab(
     val state by model.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     MessageEffect(state.message, snackbar, model::messageShown)
-    var choosingMapStyle by remember { mutableStateOf(false) }
-    var choosingReminderLead by remember { mutableStateOf(false) }
+    var choosingMapStyle by rememberSaveable { mutableStateOf(false) }
+    var choosingReminderLead by rememberSaveable { mutableStateOf(false) }
     val user = state.user
 
     Scaffold(
@@ -295,7 +366,11 @@ internal fun ProfileTab(
             }
 
             if (user != null) {
-                TextButton(onClick = model::logout, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                TextButton(
+                    onClick = { model.logout() },
+                    enabled = !state.loggingOut,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                ) {
                     Icon(
                         Icons.AutoMirrored.Filled.ExitToApp,
                         contentDescription = null,
@@ -312,12 +387,16 @@ internal fun ProfileTab(
         }
     }
 
+    if (state.confirmingDiscard) {
+        UnsentEditsDialog(onStay = model::stay, onDiscard = { model.logout(discardUnsent = true) })
+    }
+
     if (choosingReminderLead) {
         AlertDialog(
             onDismissRequest = { choosingReminderLead = false },
             title = { Text(stringResource(Res.string.profile_reminder_lead)) },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     for (minutes in REMINDER_LEAD_OPTIONS) {
                         ListItem(
                             headlineContent = {

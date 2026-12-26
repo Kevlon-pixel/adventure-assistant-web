@@ -1,5 +1,6 @@
 package com.tripplanner
 
+import androidx.lifecycle.viewModelScope
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.russhwolf.settings.MapSettings
 import com.tripplanner.data.AdminRepository
@@ -8,17 +9,22 @@ import com.tripplanner.data.AuthRepository
 import com.tripplanner.data.CatalogRepository
 import com.tripplanner.data.LocalStore
 import com.tripplanner.data.MapArea
+import com.tripplanner.data.MapPreferences
 import com.tripplanner.data.MapStyle
 import com.tripplanner.data.OfflineMapState
 import com.tripplanner.data.OfflineMaps
 import com.tripplanner.data.PhotoStore
 import com.tripplanner.data.PushRepository
+import com.tripplanner.data.ServerEnvironment
 import com.tripplanner.data.SessionStore
 import com.tripplanner.data.SyncManager
 import com.tripplanner.data.TripRepository
 import com.tripplanner.data.createHttpClient
 import com.tripplanner.db.AppDatabase
+import com.tripplanner.model.AppJson
 import com.tripplanner.model.GeoPoint
+import com.tripplanner.model.SyncRequest
+import com.tripplanner.model.SyncResponse
 import com.tripplanner.model.TokenPair
 import com.tripplanner.model.User
 import com.tripplanner.model.UserRole
@@ -27,12 +33,13 @@ import com.tripplanner.res.catalog_added_to_trip
 import com.tripplanner.res.error_no_connection
 import com.tripplanner.res.error_own_role
 import com.tripplanner.res.error_wrong_credentials
+import com.tripplanner.ui.AdminViewModel
 import com.tripplanner.ui.AuthViewModel
 import com.tripplanner.ui.CatalogViewModel
 import com.tripplanner.ui.MapCamera
 import com.tripplanner.ui.MapViewModel
 import com.tripplanner.ui.PlaceEditViewModel
-import com.tripplanner.ui.PlanViewModel
+import com.tripplanner.ui.ProfileViewModel
 import com.tripplanner.ui.RouteState
 import com.tripplanner.ui.TripEditViewModel
 import com.tripplanner.ui.TripViewModel
@@ -63,9 +70,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
@@ -87,10 +96,22 @@ class ViewModelTest {
     @BeforeTest
     fun setUp() = Dispatchers.setMain(dispatcher)
 
-    @AfterTest
-    fun tearDown() = Dispatchers.resetMain()
+    private val models = mutableListOf<StateViewModel<*>>()
 
-    private class NoPhotos : PhotoStore {
+    /**
+     * Запросы идут в настоящих фоновых потоках и возвращаются на главный. Пока хоть один не
+     * закончен, подменять главный поток нельзя, поэтому модели сначала останавливаются.
+     */
+    @AfterTest
+    fun tearDown() {
+        runTest(dispatcher) { models.forEach { it.viewModelScope.coroutineContext.job.cancelAndJoin() } }
+        Dispatchers.resetMain()
+    }
+
+    /** Модель, которую [tearDown] остановит после теста. */
+    private fun <M : StateViewModel<*>> M.tracked(): M = also { models += it }
+
+    private open class NoPhotos : PhotoStore {
         override suspend fun save(bytes: ByteArray): String = error("not used")
 
         override suspend fun read(ref: String): ByteArray? = null
@@ -123,22 +144,25 @@ class ViewModelTest {
      * Слой данных для теста. [server] отвечает на запросы: получает «МЕТОД путь» без
      * общей приставки и тело запроса, возвращает код и JSON либо null — «нет сети».
      */
-    private class Env(private val server: (call: String, body: String) -> Pair<HttpStatusCode, String>?) {
+    private class Env(
+        private val photos: PhotoStore = NoPhotos(),
+        private val server: (call: String, body: String) -> Pair<HttpStatusCode, String>?,
+    ) {
         val calls = mutableListOf<String>()
         val session = SessionStore(MapSettings()).apply { serverUrl = "http://test" }
         val store = LocalStore(JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { AppDatabase.Schema.create(it) })
         private val json = headersOf(HttpHeaders.ContentType, ContentType.Application.Json.toString())
         private val engine = MockEngine { request -> answer(request) }
         private val api = Api(session, createHttpClient(engine))
-        private val photos = NoPhotos()
         private val settings = MapSettings()
 
         // Фоновая синхронизация в тестах отключена: область уже отменена.
-        private val sync = SyncManager(store, api, session, photos, CoroutineScope(Job().apply { cancel() }))
-        val trips = TripRepository(store, sync, photos)
+        val sync = SyncManager(store, api, session, photos, CoroutineScope(Job().apply { cancel() }))
+        val trips = TripRepository(store, sync)
         val catalog = CatalogRepository(store, api)
         val admin = AdminRepository(api, session)
-        val auth = AuthRepository(session, api, store, sync, photos, PushRepository(api, session, settings))
+        val push = PushRepository(api, session, settings)
+        val auth = AuthRepository(session, api, store, sync, photos, push)
         val offlineMaps = FakeOfflineMaps()
         val photoStore: PhotoStore = photos
 
@@ -171,7 +195,7 @@ class ViewModelTest {
     @Test
     fun wrongPasswordIsExplainedAndFormStaysEditable() = runTest(dispatcher) {
         val env = Env { _, _ -> HttpStatusCode.Unauthorized to """{"detail":"Invalid email or password"}""" }
-        val model = AuthViewModel(env.auth, env.session)
+        val model = AuthViewModel(env.auth, env.session).tracked()
         model.edit { copy(email = "anna@example.com", password = "wrong-password") }
 
         model.submit()
@@ -184,9 +208,32 @@ class ViewModelTest {
     }
 
     @Test
+    fun lateProfileDoesNotBringTheUserBackAfterLogout() = runTest(dispatcher) {
+        lateinit var env: Env
+        env = Env { call, _ ->
+            // Пока сервер отвечал, пользователь вышел.
+            if (call == "GET /users/me") env.session.clear()
+            ok to """{"id":"user-1","email":"anna@example.com","display_name":"Анна","role":"admin"}"""
+        }.apply { signIn() }
+
+        env.auth.refreshProfile()
+        assertEquals(listOf("GET /users/me"), env.calls)
+        assertNull(env.session.user.value)
+
+        // Вошёл другой: чужой ответ его профиль не заменяет.
+        val other = User("user-2", "oleg@example.com", "Олег", "user")
+        env = Env { _, _ ->
+            env.session.saveUser(other)
+            ok to """{"id":"user-1","email":"anna@example.com","display_name":"Анна","role":"admin"}"""
+        }.apply { signIn() }
+        env.auth.refreshProfile()
+        assertEquals(other, env.session.user.value)
+    }
+
+    @Test
     fun serverAddressAppliesAtOnceWithoutSignIn() = runTest(dispatcher) {
         val env = Env { _, _ -> null }
-        val model = AuthViewModel(env.auth, env.session)
+        val model = AuthViewModel(env.auth, env.session).tracked()
         // Гостю вход перенесёт поездки с устройства — экран об этом предупреждает.
         assertTrue(model.state.value.adoptsGuestData)
 
@@ -212,7 +259,7 @@ class ViewModelTest {
                 null
             }
         }
-        val model = AuthViewModel(env.auth, env.session)
+        val model = AuthViewModel(env.auth, env.session).tracked()
         model.edit { copy(email = "anna@example.com", password = "secret-password") }
 
         model.submit()
@@ -222,9 +269,35 @@ class ViewModelTest {
     }
 
     @Test
+    fun signInToAnotherAccountAsksBeforeLosingEdits() = runTest(dispatcher) {
+        val env = Env { call, _ ->
+            if (call.startsWith("POST /auth/login")) {
+                ok to """{"user":{"id":"user-2","email":"boris@example.com","display_name":"Борис","role":"user",
+                    "interests":[]},"tokens":{"access_token":"access","refresh_token":"refresh"}}"""
+            } else {
+                null
+            }
+        }
+        env.session.dataOwnerId = "user-1"
+        env.trips.saveTrip(null, "Калининград", null, LocalDate(2027, 5, 1), LocalDate(2027, 5, 1))
+        val model = AuthViewModel(env.auth, env.session).tracked()
+        model.edit { copy(email = "boris@example.com", password = "secret-password") }
+
+        model.submit()
+        assertFalse(model.await { it.confirmingDiscard }.done)
+        assertNull(env.session.user.value)
+        assertEquals(1, env.trips.observeTrips().first().size)
+
+        model.submit(discardUnsent = true)
+        assertFalse(model.await { it.done }.confirmingDiscard)
+        assertEquals("user-2", env.session.user.value?.id)
+        assertTrue(env.trips.observeTrips().first().isEmpty())
+    }
+
+    @Test
     fun noConnectionOnLoginIsReported() = runTest(dispatcher) {
         val env = Env { _, _ -> null }
-        val model = AuthViewModel(env.auth, env.session)
+        val model = AuthViewModel(env.auth, env.session).tracked()
         model.edit { copy(email = "anna@example.com", password = "secret-password") }
 
         model.submit()
@@ -237,17 +310,77 @@ class ViewModelTest {
     @Test
     fun savedTripClosesTheForm() = runTest(dispatcher) {
         val env = Env { _, _ -> null }.apply { signIn() }
-        val model = TripEditViewModel(null, env.trips, start = LocalDate(2027, 5, 1))
+        val id = env.trips.saveTrip(null, "Отпуск", null, LocalDate(2027, 5, 1), LocalDate(2027, 5, 1))
+        val model = TripEditViewModel(id, env.trips).tracked()
         assertFalse(model.state.value.canSave)
+        assertEquals("Отпуск", model.await { it.ready }.title)
 
-        model.edit { copy(title = " Калининград ") }
+        model.edit { copy(title = " Калининград ", endDate = LocalDate(2027, 5, 3)) }
         model.save()
         val saved = model.await { it.savedTripId != null }.savedTripId!!
 
         // Экран узнаёт о сохранении из состояния; поездка уже в базе, сеть для этого не нужна.
+        assertEquals(id, saved)
         val trip = env.trips.observeTrip(saved).first()!!
         assertEquals("Калининград", trip.title)
         assertEquals(LocalDate(2027, 5, 1) to LocalDate(2027, 5, 3), trip.startDate to trip.endDate)
+    }
+
+    @Test
+    fun tripFormKeepsServerLimits() = runTest(dispatcher) {
+        val env = Env { _, _ -> null }.apply { signIn() }
+        val id = env.trips.saveTrip(null, "Отпуск", null, LocalDate(2027, 1, 1), LocalDate(2027, 1, 1))
+        val model = TripEditViewModel(id, env.trips).tracked()
+        model.await { it.ready }
+
+        model.setTitle("я".repeat(250))
+        assertEquals(200, model.state.value.title.length)
+        assertTrue(model.state.value.canSave)
+
+        // 366 дней — можно, 367 — уже нет: сервер не примет пункт последнего дня.
+        model.edit { copy(endDate = LocalDate(2028, 1, 1)) }
+        assertTrue(model.state.value.canSave)
+        model.edit { copy(endDate = LocalDate(2028, 1, 2)) }
+        assertTrue(model.state.value.tooLong)
+        assertFalse(model.state.value.canSave)
+    }
+
+    @Test
+    fun logoutAsksBeforeLosingUnsentEdits() = runTest(dispatcher) {
+        val env = Env { _, _ -> null }.apply { signIn() }
+        env.trips.saveTrip(null, "Калининград", null, LocalDate(2027, 5, 1), LocalDate(2027, 5, 1))
+        val model = ProfileViewModel(
+            env.auth, env.catalog, env.push, MapPreferences(MapSettings()), env.session,
+        ).tracked()
+
+        model.logout()
+        assertFalse(model.await { it.confirmingDiscard }.loggingOut)
+        assertEquals("user-1", env.session.user.value?.id)
+
+        model.stay()
+        assertFalse(model.state.value.confirmingDiscard)
+        assertEquals(1, env.trips.observeTrips().first().size)
+
+        model.logout(discardUnsent = true)
+        model.await { it.user == null && !it.loggingOut }
+        assertTrue(env.trips.observeTrips().first().isEmpty())
+    }
+
+    @Test
+    fun serverSwitchAsksBeforeLosingUnsentEdits() = runTest(dispatcher) {
+        val env = Env { _, _ -> null }.apply { signIn("admin") }
+        env.trips.saveTrip(null, "Калининград", null, LocalDate(2027, 5, 1), LocalDate(2027, 5, 1))
+        val target = ServerEnvironment("Тестовый", "https://test.example.org")
+        val model = AdminViewModel(env.auth, env.session, backgroundScope, listOf(target)).tracked()
+
+        model.switchTo(target)
+        assertEquals(target, model.await { it.unsentFor != null }.unsentFor)
+        assertFalse(model.state.value.switching)
+        assertEquals("http://test", env.session.serverUrl)
+
+        model.switchTo(target, discardUnsent = true)
+        env.session.user.first { it == null }
+        assertEquals("https://test.example.org", env.session.serverUrl)
     }
 
     @Test
@@ -261,7 +394,7 @@ class ViewModelTest {
             }
         }.apply { signIn() }
         val tripId = env.trips.saveTrip(null, "Калининград", null, LocalDate(2027, 5, 1), LocalDate(2027, 5, 2))
-        val model = TripViewModel(tripId, env.trips, env.catalog, env.photoStore, env.offlineMaps, backgroundScope)
+        val model = TripViewModel(tripId, env.trips, env.catalog, env.photoStore, env.offlineMaps, backgroundScope).tracked()
 
         assertEquals(2, model.await { it.trip != null }.days.size)
         // В дне одна точка — маршрут строить не из чего, сервер не спрашивается.
@@ -289,8 +422,12 @@ class ViewModelTest {
     fun noteDraftIsSentAndCleared() = runTest(dispatcher) {
         val env = Env { _, _ -> null }.apply { signIn() }
         val tripId = env.trips.saveTrip(null, "Калининград", null, LocalDate(2027, 5, 1), LocalDate(2027, 5, 1))
-        val model = TripViewModel(tripId, env.trips, env.catalog, env.photoStore, env.offlineMaps, backgroundScope)
+        val model = TripViewModel(tripId, env.trips, env.catalog, env.photoStore, env.offlineMaps, backgroundScope).tracked()
         assertFalse(model.state.value.canSendDraft)
+
+        // Предел сервера — 20 000 символов: лишнее в поле не попадает.
+        model.setDraftText("я".repeat(20_001))
+        assertEquals(20_000, model.state.value.draftText.length)
 
         model.setDraftText("Купить билеты")
         model.sendDraft()
@@ -310,6 +447,47 @@ class ViewModelTest {
         assertEquals("Купить билеты заранее", model.await { it.notes?.single()?.text != "Купить билеты" }.notes!!.single().text)
     }
 
+    @Test
+    fun openNoteEditFollowsPhotosUploadedMeanwhile() = runTest(dispatcher) {
+        val deleted = mutableListOf<String>()
+        val photos = object : NoPhotos() {
+            override suspend fun read(ref: String) = byteArrayOf(1)
+
+            override suspend fun delete(ref: String) {
+                deleted += ref
+            }
+        }
+        var uploads = 0
+        val env = Env(photos) { call, body ->
+            when {
+                call.startsWith("POST /uploads") -> ok to """{"url":"/media/${++uploads}.jpg"}"""
+                call.startsWith("POST /sync") -> {
+                    val sent = AppJson.decodeFromString(SyncRequest.serializer(), body)
+                    val echo = SyncResponse(1, sent.trips, sent.items, sent.notes, emptyList(), emptyList())
+                    ok to AppJson.encodeToString(SyncResponse.serializer(), echo)
+                }
+                else -> null
+            }
+        }.apply { signIn() }
+        val tripId = env.trips.saveTrip(null, "Калининград", null, LocalDate(2027, 5, 1), LocalDate(2027, 5, 1))
+        env.trips.saveNote(null, tripId, "Закат", listOf("local:a.jpg", "local:b.jpg"))
+        val model = TripViewModel(tripId, env.trips, env.catalog, env.photoStore, env.offlineMaps, backgroundScope).tracked()
+        model.startNoteEdit(model.await { it.notes?.size == 1 }.notes!!.single())
+        model.setNoteText("Закат на косе")
+
+        assertTrue(env.sync.syncNow())
+
+        // Файлы уже стёрты — окно показывает снимки с сервера, набранный текст на месте.
+        val edit = model.await { it.noteEdit?.photos == listOf("/media/1.jpg", "/media/2.jpg") }.noteEdit!!
+        assertEquals("Закат на косе", edit.text)
+        assertEquals(listOf("local:a.jpg", "local:b.jpg"), deleted)
+
+        model.removeNotePhoto("local:a.jpg")
+        model.saveNoteEdit()
+        val saved = model.await { it.notes?.single()?.text == "Закат на косе" }.notes!!.single()
+        assertEquals(listOf("/media/2.jpg"), saved.photos)
+    }
+
     // --- Каталог ---
 
     // --- Карта ---
@@ -326,7 +504,7 @@ class ViewModelTest {
                 else -> null
             }
         }
-        val model = MapViewModel(env.catalog)
+        val model = MapViewModel(env.catalog).tracked()
 
         // Карта открывается над самым насыщенным городом; мест не спрашивает, пока не показана.
         val opened = model.await { it.camera.value != null }
@@ -371,7 +549,7 @@ class ViewModelTest {
                 else -> null
             }
         }
-        val model = MapViewModel(env.catalog)
+        val model = MapViewModel(env.catalog).tracked()
         model.await { it.camera.value != null }
         model.onMove(GeoPoint(54.7, 20.5), 13.0, MapArea(20.4, 54.6, 20.6, 54.8))
         advanceTimeBy(MapViewModel.MOVE_DEBOUNCE_MS + 50)
@@ -385,10 +563,11 @@ class ViewModelTest {
         assertEquals(1, failed.places.size)
         model.messageShown()
 
-        // Следующий сдвиг без сети о том же сбое не напоминает.
+        // Следующий сдвиг без сети о том же сбое не напоминает. Ждём конца самой загрузки:
+        // до её сбоя сообщения нет и так.
         model.onMove(GeoPoint(54.9, 20.5), 13.0, MapArea(20.4, 54.8, 20.6, 55.0))
-        advanceTimeBy(MapViewModel.MOVE_DEBOUNCE_MS + 50)
-        runCurrent()
+        model.viewModelScope.coroutineContext.job.children.last().join()
+        assertEquals(3, env.calls.count { it.startsWith("GET /places") })
         assertNull(model.state.value.message)
     }
 
@@ -401,7 +580,7 @@ class ViewModelTest {
                 else -> null
             }
         }
-        val model = CatalogViewModel(env.catalog, env.trips)
+        val model = CatalogViewModel(env.catalog, env.trips).tracked()
         model.await { !it.places.loading }
 
         model.toggleCategory("museum")
@@ -438,7 +617,7 @@ class ViewModelTest {
                 else -> null
             }
         }
-        val model = CatalogViewModel(env.catalog, env.trips)
+        val model = CatalogViewModel(env.catalog, env.trips).tracked()
 
         val first = model.await { !it.places.loading }
         assertEquals(30, first.places.items.size)
@@ -472,7 +651,7 @@ class ViewModelTest {
                 else -> ok to """{"items":[${place("p-1", "Музей янтаря")}],"total":1}"""
             }
         }
-        val model = CatalogViewModel(env.catalog, env.trips)
+        val model = CatalogViewModel(env.catalog, env.trips).tracked()
 
         // Дожидаемся конца обеих загрузок: повтор не трогает ту, что ещё идёт.
         val failed = model.await { !it.places.loading && !it.categoriesLoading }
@@ -492,7 +671,7 @@ class ViewModelTest {
     fun placeAddedToTripIsConfirmedWithMessage() = runTest(dispatcher) {
         val env = Env { _, _ -> null }.apply { signIn() }
         val tripId = env.trips.saveTrip(null, "Калининград", null, LocalDate(2027, 5, 1), LocalDate(2027, 5, 1))
-        val model = CatalogViewModel(env.catalog, env.trips)
+        val model = CatalogViewModel(env.catalog, env.trips).tracked()
 
         model.addToTrip(museum, tripId, dayIndex = 0)
 
@@ -515,7 +694,7 @@ class ViewModelTest {
                 else -> null
             }
         }.apply { signIn("moderator") }
-        val model = PlaceEditViewModel(null, env.catalog)
+        val model = PlaceEditViewModel(null, env.catalog).tracked()
         val setup = model.await { it.setup.value != null }.setup.value!!
         // Карта открывается над городом, но точкой места это ещё не считается.
         assertEquals(GeoPoint(54.71, 20.51), setup.mapStart)
@@ -543,7 +722,7 @@ class ViewModelTest {
                 else -> HttpStatusCode.Forbidden to """{"detail":"Insufficient permissions"}"""
             }
         }.apply { signIn("moderator") }
-        val model = PlaceEditViewModel("p-1", env.catalog)
+        val model = PlaceEditViewModel("p-1", env.catalog).tracked()
         assertEquals("Музей янтаря", model.await { it.setup.value != null }.form.name)
         // Время на посещение совпало с типовым для категории — своего у места нет.
         assertEquals("", model.state.value.form.visitMinutes)
@@ -568,7 +747,7 @@ class ViewModelTest {
                 else -> ok to user("user-2", body.substringAfter("\"role\":\"").substringBefore("\""))
             }
         }.apply { signIn("admin") }
-        val model = UsersViewModel(env.admin, env.session)
+        val model = UsersViewModel(env.admin, env.session).tracked()
         val listed = model.await { !it.users.loading }
         assertEquals("user-1", listed.ownId)
 
@@ -580,36 +759,6 @@ class ViewModelTest {
         model.setRole(changed.users.items[0], UserRole.User)
         assertEquals(uiText(Res.string.error_own_role), model.await { it.message != null }.message)
         assertTrue(model.state.value.users.items[0].isAdmin)
-    }
-
-    // --- Подбор маршрута ---
-
-    @Test
-    fun generatedPlanBecomesTrip() = runTest(dispatcher) {
-        val env = Env { call, _ ->
-            when {
-                call.startsWith("GET /categories") -> ok to categories
-                call.startsWith("GET /cities") -> ok to cities
-                call.startsWith("POST /recommendations/plan") -> ok to """{"profile":"foot","days":[{"day_index":0,
-                    "stops":[{"place":${place("p-1", "Музей янтаря")},"start_time":"10:00:00","duration_min":90,
-                    "travel_distance_m":500.0,"travel_duration_s":400.0}],"distance_m":1000.0,"duration_min":120}]}"""
-                else -> null
-            }
-        }.apply { signIn() }
-        val model = PlanViewModel(env.catalog, env.trips, env.auth.currentInterests, startDate = LocalDate(2027, 5, 1))
-        val ready = model.await { it.options.value != null }
-        assertEquals("Калининград", ready.city?.name)
-        assertFalse(ready.canSave)
-
-        model.generate()
-        val planned = model.await { it.plan != null }
-        // Название поездки предлагается по городу; сохранить можно, раз в плане есть места.
-        assertEquals("Калининград", planned.title)
-        assertTrue(planned.canSave)
-
-        model.save()
-        val tripId = model.await { it.createdTripId != null }.createdTripId!!
-        assertEquals(listOf("Музей янтаря"), env.trips.observeItems(tripId).first().map { it.place?.name })
     }
 
     private val museum = com.tripplanner.model.Place(

@@ -17,6 +17,9 @@ import com.tripplanner.data.createHttpClient
 import com.tripplanner.data.parseEnvironments
 import com.tripplanner.data.serverTitle
 import com.tripplanner.db.AppDatabase
+import com.tripplanner.model.AppJson
+import com.tripplanner.model.SyncRequest
+import com.tripplanner.model.SyncResponse
 import com.tripplanner.model.TokenPair
 import com.tripplanner.model.User
 import com.tripplanner.model.UserRole
@@ -83,15 +86,18 @@ class AdminTest {
                     val role = bodies.last().substringAfter("\"role\":\"").substringBefore("\"")
                     respond(user(id, role), HttpStatusCode.OK, json)
                 }
-                path.endsWith("/sync") -> respond(
-                    """{"cursor":1,"trips":[],"items":[],"notes":[],"places":[],"rejected":[]}""", HttpStatusCode.OK, json,
-                )
+                // Как и настоящий сервер, возвращает принятые строки: без этого они не считаются отправленными.
+                path.endsWith("/sync") -> {
+                    val sent = AppJson.decodeFromString(SyncRequest.serializer(), bodies.last())
+                    val echo = SyncResponse(1, sent.trips, sent.items, sent.notes, emptyList(), emptyList())
+                    respond(AppJson.encodeToString(SyncResponse.serializer(), echo), HttpStatusCode.OK, json)
+                }
                 else -> respond("", HttpStatusCode.NoContent)
             }
         }
         private val api = Api(session, createHttpClient(engine))
         private val sync = SyncManager(store, api, session, photos, CoroutineScope(Job().apply { cancel() }))
-        val trips = TripRepository(store, sync, photos)
+        val trips = TripRepository(store, sync)
         val admin = AdminRepository(api, session)
         val auth = AuthRepository(session, api, store, sync, photos, PushRepository(api, session, settings))
 
@@ -183,7 +189,7 @@ class AdminTest {
         val env = Env()
         env.trips.saveTrip(null, "Калининград", "", LocalDate(2027, 5, 1), LocalDate(2027, 5, 3))
 
-        env.auth.switchServer("https://test.example.org/")
+        assertTrue(env.auth.switchServer("https://test.example.org/"))
 
         // Несинхронизированная поездка успела уйти на прежний сервер.
         assertEquals("POST http://old-server/api/v1/sync", env.calls.first())

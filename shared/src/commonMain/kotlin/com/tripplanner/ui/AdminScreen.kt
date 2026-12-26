@@ -39,10 +39,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -201,11 +203,13 @@ private fun PanelColumn(padding: PaddingValues, content: @Composable ColumnScope
 /**
  * @property environments серверы, зашитые в сборку; пусто — при сборке список не задали
  * @property switching true, пока приложение выходит из аккаунта перед переходом на другой сервер
+ * @property unsentFor куда не перешли из-за неотправленных правок: нужно согласие их потерять
  */
 data class AdminState(
     val serverUrl: String,
     val environments: List<ServerEnvironment>,
     val switching: Boolean = false,
+    val unsentFor: ServerEnvironment? = null,
 )
 
 class AdminViewModel(
@@ -219,14 +223,19 @@ class AdminViewModel(
     /**
      * Переводит приложение на другой сервер. После этого экран входа открывается сам:
      * сессия очищена, а вход нужен уже на новом сервере.
+     *
+     * @param discardUnsent пользователь согласился потерять неотправленные правки
      */
-    fun switchTo(environment: ServerEnvironment) {
+    fun switchTo(environment: ServerEnvironment, discardUnsent: Boolean = false) {
         if (current.switching) return
-        update { it.copy(switching = true) }
+        update { it.copy(switching = true, unsentFor = null) }
         appScope.launchCatching(onError = { update { it.copy(switching = false) } }) {
-            auth.switchServer(environment.url)
+            val done = auth.switchServer(environment.url, discardUnsent)
+            if (!done) update { it.copy(switching = false, unsentFor = environment) }
         }
     }
+
+    fun stay() = update { it.copy(unsentFor = null) }
 }
 
 @Composable
@@ -296,6 +305,13 @@ fun AdminPanelScreen(
         }
     }
 
+    state.unsentFor?.let { environment ->
+        UnsentEditsDialog(
+            onStay = model::stay,
+            onDiscard = { model.switchTo(environment, discardUnsent = true) },
+        )
+    }
+
     confirming?.let { environment ->
         AlertDialog(
             onDismissRequest = { confirming = null },
@@ -334,6 +350,7 @@ class UsersViewModel(private val admin: AdminRepository, session: SessionStore) 
             // Сервер не сообщает общее число: полная страница значит, что дальше может быть ещё.
             Page(page, hasMore = page.size == limit)
         },
+        key = { it.id },
         read = { current.users },
         publish = { list -> update { it.copy(users = list) } },
         onPageError = ::showError,
@@ -379,7 +396,7 @@ fun UsersScreen(
     val state by model.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     MessageEffect(state.message, snackbar, model::messageShown)
-    var editing by remember { mutableStateOf<User?>(null) }
+    var editingId by rememberSaveable { mutableStateOf<String?>(null) }
     val users = state.users
 
     Scaffold(
@@ -401,12 +418,20 @@ fun UsersScreen(
                     if (index >= users.items.size - 5) {
                         LaunchedEffect(users.items.size) { model.loadMore() }
                     }
+                    // Роль, о которой эта сборка не знает, показывается как её называет сервер.
+                    val role = user.knownRole?.let { stringResource(it.title) } ?: user.role
+                    // С крупным шрифтом роль сбоку не оставляет места имени и почте — она встаёт под ними.
+                    val roleBelow = LocalDensity.current.fontScale > LARGE_FONT_SCALE
                     ListItem(
-                        headlineContent = { Text(user.displayName) },
-                        supportingContent = { Text(user.email) },
-                        // Роль, о которой эта сборка не знает, показывается как её называет сервер.
-                        trailingContent = { Text(user.knownRole?.let { stringResource(it.title) } ?: user.role) },
-                        modifier = Modifier.clickable { editing = user },
+                        headlineContent = { Text(user.displayName, Modifier.keepWordsWhole(listOf(user.displayName))) },
+                        supportingContent = {
+                            Column {
+                                Text(user.email, Modifier.keepWordsWhole(listOf(user.email)))
+                                if (roleBelow) Text(role, style = MaterialTheme.typography.labelLarge)
+                            }
+                        },
+                        trailingContent = if (roleBelow) null else ({ Text(role) }),
+                        modifier = Modifier.clickable { editingId = user.id },
                     )
                     HorizontalDivider()
                 }
@@ -436,13 +461,13 @@ fun UsersScreen(
         }
     }
 
-    editing?.let { user ->
+    users.items.find { it.id == editingId }?.let { user ->
         RoleDialog(
             user = user,
             isSelf = user.id == state.ownId,
-            onDismiss = { editing = null },
+            onDismiss = { editingId = null },
             onPick = { role ->
-                editing = null
+                editingId = null
                 model.setRole(user, role)
             },
         )
@@ -455,13 +480,20 @@ private fun RoleDialog(user: User, isSelf: Boolean, onDismiss: () -> Unit, onPic
         onDismissRequest = onDismiss,
         title = { Text(user.displayName) },
         text = {
-            Column {
-                Text(user.email, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    user.email,
+                    Modifier.keepWordsWhole(listOf(user.email)),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 for (role in UserRole.entries) {
                     // Себя администратор разжаловать не может — сервер откажет, поэтому и не предлагаем.
                     val allowed = !isSelf || role == UserRole.Admin
                     ListItem(
-                        headlineContent = { Text(stringResource(role.title)) },
+                        headlineContent = {
+                            val title = stringResource(role.title)
+                            Text(title, Modifier.keepWordsWhole(listOf(title)))
+                        },
                         supportingContent = { Text(stringResource(role.hint)) },
                         leadingContent = {
                             RadioButton(selected = user.knownRole == role, onClick = null, enabled = allowed)
