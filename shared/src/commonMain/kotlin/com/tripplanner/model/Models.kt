@@ -4,8 +4,13 @@ import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNamingStrategy
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonTransformingSerializer
 
 /**
  * Единые настройки JSON для сети и локального кэша. Сервер отдаёт поля в snake_case,
@@ -102,6 +107,30 @@ fun List<Category>.byGroup(): List<Pair<CategoryGroup, List<Category>>> =
         filter { it.knownGroup == group }.takeIf { it.isNotEmpty() }?.let { group to it }
     }
 
+/**
+ * Направление поездки — населённый пункт из справочника мира. [id] равен null, если в справочнике
+ * такого нет: пользователь назвал точку на карте сам.
+ *
+ * @property radiusKm как далеко от центра искать места этого города
+ */
+@Serializable
+data class Destination(
+    val id: Int? = null,
+    val name: String,
+    val region: String? = null,
+    val countryCode: String? = null,
+    val country: String? = null,
+    val lat: Double,
+    val lon: Double,
+    val population: Int? = null,
+    val radiusKm: Double,
+) {
+    val point: GeoPoint get() = GeoPoint(lat, lon)
+
+    /** Отличает направления друг от друга: у точки, названной пользователем, id нет. */
+    val key: String get() = id?.toString() ?: "$name@$lat,$lon"
+}
+
 @Serializable
 data class City(val name: String, val lat: Double, val lon: Double, val placesCount: Int)
 
@@ -165,6 +194,54 @@ data class PlacePage(val items: List<Place>, val total: Int)
 
 // --- Поездки ---
 
+/** Номер отеля сервер отдаёт в том виде, в каком сохранил: числом или строкой. */
+private object HotelIdSerializer : JsonTransformingSerializer<String>(String.serializer()) {
+    override fun transformDeserialize(element: JsonElement): JsonElement =
+        if (element is JsonPrimitive && !element.isString) JsonPrimitive(element.content) else element
+}
+
+/**
+ * Точка старта: откуда в этом городе начинается и где заканчивается каждый день.
+ *
+ * @property kind «hotel» или «point»
+ */
+@Serializable
+data class TripStart(
+    val kind: String,
+    val name: String? = null,
+    val lat: Double,
+    val lon: Double,
+    @Serializable(with = HotelIdSerializer::class)
+    val hotelId: String? = null,
+) {
+    val point: GeoPoint get() = GeoPoint(lat, lon)
+}
+
+/**
+ * Город поездки — снимок направления на момент выбора.
+ *
+ * @property days сколько дней отведено городу; сумма по городам может не совпадать с датами поездки
+ */
+@Serializable
+data class TripDestination(
+    val destinationId: Long? = null,
+    val name: String,
+    val region: String? = null,
+    val countryCode: String? = null,
+    val country: String? = null,
+    val lat: Double,
+    val lon: Double,
+    val radiusKm: Double,
+    val days: Int,
+    val start: TripStart? = null,
+)
+
+/**
+ * @property destinations города по порядку посещения; пусто — городов нет, null — приложение их
+ *   не знает. В запросе null не передаётся, и сервер оставляет сохранённые города
+ * @property travelProfile выбранный способ передвижения; null — не выбран. В запросе null
+ *   не передаётся, и сервер оставляет сохранённый
+ */
 @Serializable
 data class Trip(
     val id: String,
@@ -175,7 +252,12 @@ data class Trip(
     val coverUrl: String? = null,
     val updatedAt: String,
     val deletedAt: String? = null,
-)
+    val destinations: List<TripDestination>? = null,
+    val travelProfile: TravelProfile? = null,
+) {
+    /** Способ, которым считается маршрут: пока он не выбран — пешком. */
+    val routeProfile: TravelProfile get() = travelProfile ?: TravelProfile.Foot
+}
 
 @Serializable
 data class TripItem(
@@ -217,6 +299,10 @@ data class SyncRequest(
 @Serializable
 data class SyncRejection(val entity: String, val id: String, val reason: String)
 
+/**
+ * @property knowsTravelProfile false — сервер старый и способа передвижения не присылает: null
+ *   в поездке тогда ничего не значит. Определяется по ответу
+ */
 @Serializable
 data class SyncResponse(
     val cursor: Long,
@@ -225,6 +311,7 @@ data class SyncResponse(
     val notes: List<TripNote>,
     val places: List<Place>,
     val rejected: List<SyncRejection>,
+    @Transient val knowsTravelProfile: Boolean = false,
 )
 
 /** Поездка в списке: вместе с числом пунктов. */
@@ -255,6 +342,15 @@ data class UploadResponse(val url: String)
 @Serializable
 data class GeoPoint(val lat: Double, val lon: Double)
 
+/**
+ * Адрес точки на карте.
+ *
+ * @property address улица и дом; null — рядом их нет
+ * @property attribution подпись источника: по его условиям она стоит рядом с адресом
+ */
+@Serializable
+data class PointAddress(val address: String? = null, val attribution: String? = null)
+
 @Serializable
 data class RouteRequest(val profile: TravelProfile, val points: List<GeoPoint>)
 
@@ -272,6 +368,8 @@ data class Route(
     val geometry: LineGeometry,
     val legs: List<RouteLeg>,
     val approximate: Boolean,
+    /** Подпись источника, которую нужно показать рядом с маршрутом. */
+    val attribution: String? = null,
 )
 
 @Serializable
@@ -298,6 +396,123 @@ data class PlanDay(val dayIndex: Int, val stops: List<PlanStop>, val distanceM: 
 
 @Serializable
 data class Plan(val profile: TravelProfile, val days: List<PlanDay>)
+
+// --- Места города и план поездки по городам ---
+
+/** Что загрузить: направление справочника либо своя точка с названием. */
+@Serializable
+data class AreaRequest(
+    val destinationId: Int? = null,
+    val lat: Double? = null,
+    val lon: Double? = null,
+    val name: String? = null,
+)
+
+/** Состояние загрузки мест города: [Pending] — в очереди или ждёт повтора, [Failed] — попытки кончились. */
+@Serializable
+enum class AreaStatus {
+    @SerialName("pending")
+    Pending,
+
+    @SerialName("loading")
+    Loading,
+
+    @SerialName("ready")
+    Ready,
+
+    @SerialName("failed")
+    Failed,
+}
+
+/**
+ * Город, места и отели которого сервер собирает из открытых источников.
+ *
+ * @property stage чем занята загрузка: places, details или saving
+ * @property retryAfterS через сколько секунд сервер сам повторит неудавшуюся попытку
+ * @property error причина последней неудачи: source_unavailable, rate_limited или timeout
+ */
+@Serializable
+data class Area(
+    val id: String,
+    val radiusKm: Double,
+    val status: AreaStatus,
+    val stage: String? = null,
+    val placesCount: Int,
+    val hotelsCount: Int,
+    val retryAfterS: Int? = null,
+    val error: String? = null,
+)
+
+/** @property kind вид размещения: hotel, hostel, guest_house, apartment или motel */
+@Serializable
+data class Hotel(
+    val id: String,
+    val name: String,
+    val kind: String,
+    val lat: Double,
+    val lon: Double,
+    val address: String? = null,
+    val stars: Int? = null,
+)
+
+@Serializable
+data class HotelPage(val items: List<Hotel>, val total: Int)
+
+/** @property start откуда начинается каждый день; null — от центра города */
+@Serializable
+data class TripPlanDestination(
+    val areaId: String?,
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    val radiusKm: Double,
+    val days: Int,
+    val start: GeoPoint?,
+)
+
+/** @property includePlaceIds важные места, которые пользователь сам попросил добавить в план */
+@Serializable
+data class TripPlanRequest(
+    val destinations: List<TripPlanDestination>,
+    val interests: List<String>,
+    val profile: TravelProfile,
+    val pace: Pace,
+    val includePlaceIds: List<String> = emptyList(),
+)
+
+/**
+ * @property dayIndex номер дня во всей поездке
+ * @property destinationIndex номер города в запросе
+ * @property returnLeg дорога от последнего места к точке старта; null — день пуст
+ * @property approximate расстояния и время в пути оценены по прямой, а не построены по дорогам
+ */
+@Serializable
+data class TripPlanDay(
+    val dayIndex: Int,
+    val destinationIndex: Int,
+    val stops: List<PlanStop>,
+    val distanceM: Double,
+    val durationMin: Int,
+    val returnLeg: RouteLeg? = null,
+    val approximate: Boolean,
+)
+
+/** Интересы, для которых в городе не нашлось мест. */
+@Serializable
+data class UncoveredInterests(val destinationIndex: Int, val interests: List<String>)
+
+/** Выдающееся место города, которого нет в плане: с выбранными интересами оно не совпало. */
+@Serializable
+data class Highlight(val destinationIndex: Int, val place: Place)
+
+/** @property unplacedPlaceIds места, которые просили добавить, но в план они не поместились */
+@Serializable
+data class TripPlan(
+    val days: List<TripPlanDay>,
+    val uncoveredInterests: List<UncoveredInterests>,
+    val highlights: List<Highlight> = emptyList(),
+    val unplacedPlaceIds: List<String> = emptyList(),
+)
 
 /** Способ передвижения — совпадает с профилями маршрутизатора на сервере. */
 @Serializable

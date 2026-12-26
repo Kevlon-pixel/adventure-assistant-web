@@ -146,9 +146,16 @@ sqldelight {
     databases {
         create("AppDatabase") {
             packageName.set("com.tripplanner.db")
+            // Снимки прежних схем: на них проверяется, что миграции (*.sqm) приводят к Schema.sq.
+            // Перед новой миграцией снимок делает задача generateCommonMainAppDatabaseSchema.
+            schemaOutputDirectory.set(file("src/commonMain/sqldelight/databases"))
+            verifyMigrations.set(true)
         }
     }
 }
+
+// Сломанная миграция стоила бы пользователю данных, поэтому проверяется вместе с тестами.
+tasks.matching { it.name == "testAndroidHostTest" }.configureEach { dependsOn("verifySqlDelightMigration") }
 
 dependencies {
     androidRuntimeClasspath(libs.compose.uiTooling)

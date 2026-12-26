@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -34,21 +35,26 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimeInput
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.tripplanner.model.GeoPoint
 import com.tripplanner.model.PlannedItem
+import com.tripplanner.model.RouteLeg
+import com.tripplanner.model.TripStart
 import com.tripplanner.res.Res
 import com.tripplanner.res.action_cancel
 import com.tripplanner.res.action_done
@@ -64,19 +70,27 @@ import com.tripplanner.res.plan_tab_empty_hint
 import com.tripplanner.res.plan_tab_move_title
 import com.tripplanner.res.plan_tab_read_failed
 import com.tripplanner.res.plan_tab_reopen
+import com.tripplanner.res.plan_tab_return
 import com.tripplanner.res.plan_tab_route
+import com.tripplanner.res.plan_tab_route_approximate
 import com.tripplanner.res.plan_tab_travel
 import com.tripplanner.res.time_reset
+import com.tripplanner.res.trip_day_with_city
+import com.tripplanner.res.trip_start_hotel
+import com.tripplanner.res.trip_start_point
 import kotlinx.datetime.LocalTime
 import org.jetbrains.compose.resources.stringResource
 
-/** План выбранного дня: пункты по порядку, дорога между ними, действия над пунктом. */
+/** План выбранного дня: точка старта, пункты по порядку, дорога между ними, действия над пунктом. */
 @Composable
 internal fun PlanTab(state: TripState, model: TripViewModel, onOpenPlace: (String) -> Unit) {
-    var timeFor by remember { mutableStateOf<PlannedItem?>(null) }
-    var dayFor by remember { mutableStateOf<PlannedItem?>(null) }
-    var mapFor by remember { mutableStateOf<GeoPoint?>(null) }
+    // Хранятся id пунктов: так открытое окно переживает поворот экрана.
+    var timeFor by rememberSaveable { mutableStateOf<String?>(null) }
+    var dayFor by rememberSaveable { mutableStateOf<String?>(null) }
+    var mapFor by rememberSaveable { mutableStateOf<String?>(null) }
     val items = state.dayItems
+    fun planned(id: String?): PlannedItem? = items?.find { it.item.id == id }
+    val start = state.dayStart
     val route = state.route
 
     LazyColumn(
@@ -88,7 +102,12 @@ internal fun PlanTab(state: TripState, model: TripViewModel, onOpenPlace: (Strin
                 MetaPill(
                     icon = ClockIcon,
                     text = stringResource(
-                        Res.string.plan_tab_route,
+                        // Сервер остался без маршрутизатора и соединил точки отрезками.
+                        if (route.route.approximate) {
+                            Res.string.plan_tab_route_approximate
+                        } else {
+                            Res.string.plan_tab_route
+                        },
                         formatDistance(route.route.distanceM),
                         formatDurationSeconds(route.route.durationS),
                     ),
@@ -99,40 +118,42 @@ internal fun PlanTab(state: TripState, model: TripViewModel, onOpenPlace: (Strin
             RouteState.Loading -> item(key = "route-summary") {
                 Skeleton(Modifier.padding(bottom = 12.dp)) { Bone(Modifier.width(220.dp).height(32.dp), CircleShape) }
             }
-            is RouteState.Failed, RouteState.None -> Unit
+            is RouteState.Failed -> item(key = "route-summary") {
+                RouteFailure(route.reason, model::retryRoute, Modifier.padding(bottom = 4.dp))
+            }
+            RouteState.None -> Unit
         }
-        if (items.isNullOrEmpty()) {
-            // Пункты ещё читаются из базы либо на этот день ничего не запланировано.
-            item(key = "empty") {
+        if (start != null) item(key = "start") { StartCard(start) }
+        if (items == null) {
+            item(key = "loading") {
                 SkeletonOrProblem(
-                    problem = if (items == null) {
-                        Problem(
-                            stringResource(Res.string.plan_tab_read_failed),
-                            stringResource(Res.string.plan_tab_reopen),
-                        )
-                    } else {
-                        Problem(
-                            stringResource(Res.string.plan_tab_empty),
-                            stringResource(Res.string.plan_tab_empty_hint),
-                        )
-                    },
+                    problem = Problem(
+                        stringResource(Res.string.plan_tab_read_failed),
+                        stringResource(Res.string.plan_tab_reopen),
+                    ),
                 ) { PlannedItemsSkeleton() }
+            }
+        } else if (items.isEmpty()) {
+            // Синхронизация записывает поездку вместе с пунктами: ждать их отдельно незачем.
+            item(key = "empty") {
+                ProblemView(
+                    Problem(stringResource(Res.string.plan_tab_empty), stringResource(Res.string.plan_tab_empty_hint)),
+                )
             }
         }
         val shown = items.orEmpty()
-        // Отрезки маршрута идут между точками с координатами. Сопоставить их с пунктами по номеру
-        // можно, только если координаты есть у каждого пункта дня.
-        val legs = (route as? RouteState.Ready)?.route?.legs?.takeIf { shown.all { it.lat != null } }
+        val legs = legsBetween(shown, route)
         shown.forEachIndexed { index, planned ->
-            if (index > 0) {
+            if (index > 0 || start != null) {
                 // Между соседними пунктами — дорога от одного к другому и перестановка этой пары.
                 item(key = "link-${planned.item.id}") {
-                    val leg = legs?.getOrNull(index - 1)
+                    // Со стартом первый отрезок маршрута ведёт от него к первому пункту.
+                    val leg = legs?.getOrNull(if (start != null) index else index - 1)
                     ItemLink(
                         travel = leg?.let {
                             stringResource(Res.string.plan_tab_travel, formatDurationSeconds(it.durationS))
                         },
-                        onSwap = { model.moveItem(planned.item.id, -1) },
+                        onSwap = if (index > 0) ({ model.moveItem(planned.item.id, -1) }) else null,
                     )
                 }
             }
@@ -142,18 +163,28 @@ internal fun PlanTab(state: TripState, model: TripViewModel, onOpenPlace: (Strin
                     planned = planned,
                     canChangeDay = state.days.size > 1,
                     onClick = { planned.place?.let { onOpenPlace(it.id) } },
-                    onTime = { timeFor = planned },
-                    onDay = { dayFor = planned },
+                    onTime = { timeFor = planned.item.id },
+                    onDay = { dayFor = planned.item.id },
                     // Пункт без координат в картах открыть нечем.
-                    onOpenInMaps = planned.point()?.let { point -> { mapFor = point } },
+                    onOpenInMaps = planned.point()?.let { { mapFor = planned.item.id } },
                     onRemove = { model.removeItem(planned.item.id) },
                 )
             }
         }
+        if (start != null && shown.isNotEmpty()) {
+            legs?.getOrNull(shown.size)?.let { leg ->
+                item(key = "return") {
+                    ItemLink(
+                        travel = stringResource(Res.string.plan_tab_return, formatDurationSeconds(leg.durationS)),
+                        onSwap = null,
+                    )
+                }
+            }
+        }
     }
 
-    mapFor?.let { point -> ExternalMapsDialog(point, onDismiss = { mapFor = null }) }
-    timeFor?.let { planned ->
+    planned(mapFor)?.point()?.let { point -> ExternalMapsDialog(point, onDismiss = { mapFor = null }) }
+    planned(timeFor)?.let { planned ->
         TimeDialog(
             initial = planned.item.startTime,
             onDismiss = { timeFor = null },
@@ -163,7 +194,7 @@ internal fun PlanTab(state: TripState, model: TripViewModel, onOpenPlace: (Strin
             },
         )
     }
-    dayFor?.let { planned ->
+    planned(dayFor)?.let { planned ->
         AlertDialog(
             onDismissRequest = { dayFor = null },
             title = { Text(stringResource(Res.string.plan_tab_move_title)) },
@@ -174,7 +205,11 @@ internal fun PlanTab(state: TripState, model: TripViewModel, onOpenPlace: (Strin
                             ListItem(
                                 headlineContent = { Text(stringResource(Res.string.day_number, index + 1)) },
                                 colors = dialogListItemColors(),
-                                supportingContent = { Text(date.weekdayDayMonth()) },
+                                supportingContent = {
+                                    val city = state.dayCities.getOrNull(index)?.name
+                                    val day = date.weekdayDayMonth()
+                                    Text(if (city == null) day else stringResource(Res.string.trip_day_with_city, day, city))
+                                },
                                 modifier = Modifier.clickable {
                                     model.moveItemToDay(planned.item.id, index)
                                     dayFor = null
@@ -189,6 +224,47 @@ internal fun PlanTab(state: TripState, model: TripViewModel, onOpenPlace: (Strin
                 TextButton(onClick = { dayFor = null }) { Text(stringResource(Res.string.action_cancel)) }
             },
         )
+    }
+}
+
+/**
+ * Отрезки маршрута дня по порядку, вместе с дорогой от точки старта и обратно к ней, если она
+ * задана; null — точного времени нет.
+ *
+ * Отрезки маршрута идут между точками с координатами: сопоставить их с пунктами по номеру можно,
+ * только если координаты есть у каждого пункта. В приближённом маршруте время посчитано
+ * по прямой — за настоящее его выдавать нельзя.
+ */
+internal fun legsBetween(items: List<PlannedItem>, route: RouteState): List<RouteLeg>? =
+    (route as? RouteState.Ready)?.route
+        ?.takeIf { !it.approximate && items.all { item -> item.point() != null } }
+        ?.legs
+
+/** Точка старта дня. Без названия на его месте — то, что это за точка. */
+@Composable
+private fun StartCard(start: TripStart) {
+    val label = stringResource(if (start.kind == START_HOTEL) Res.string.trip_start_hotel else Res.string.trip_start_point)
+    val name = start.name?.takeIf { it.isNotBlank() }
+    ContentCard(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            // Ширина как у фотографии места: линия дороги идёт от значка к номеру пункта.
+            Box(Modifier.width(56.dp), contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.LocationOn, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    name ?: label,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (name != null) Hint(label)
+            }
+        }
     }
 }
 
@@ -301,12 +377,13 @@ private fun ItemThumbnail(number: Int, imageUrl: String?) {
  * Связка между соседними пунктами: линия, время в пути и кнопка, меняющая эти два пункта
  * местами. Так порядок правится одним нажатием, а у самих карточек нет лишних кнопок.
  *
- * @param travel время в пути между пунктами; null — маршрут не построен
+ * @param travel время в пути между пунктами; null — маршрут не построен или построен приближённо
+ * @param onSwap null — менять местами нечего: на одном из концов точка старта
  */
 @Composable
-private fun ItemLink(travel: String?, onSwap: () -> Unit) {
+private fun ItemLink(travel: String?, onSwap: (() -> Unit)?) {
     Row(
-        modifier = Modifier.fillMaxWidth().height(40.dp).padding(start = 39.dp),
+        modifier = Modifier.fillMaxWidth().height(48.dp).padding(start = 39.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -317,13 +394,15 @@ private fun ItemLink(travel: String?, onSwap: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
-        IconButton(onClick = onSwap) {
-            Icon(
-                SwapIcon,
-                contentDescription = stringResource(Res.string.item_swap),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
+        if (onSwap != null) {
+            IconButton(onClick = onSwap) {
+                Icon(
+                    SwapIcon,
+                    contentDescription = stringResource(Res.string.item_swap),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }
@@ -339,7 +418,12 @@ private fun TimeDialog(initial: LocalTime?, onDismiss: () -> Unit, onConfirm: (L
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(Res.string.item_time)) },
-        text = { TimePicker(picker) },
+        text = {
+            val scroll = Modifier.verticalScroll(rememberScrollState())
+            // На повёрнутом телефоне циферблат в окно не помещается — время вводится цифрами.
+            val screenHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+            if (screenHeight < DIAL_MIN_SCREEN_HEIGHT) TimeInput(picker, scroll) else TimePicker(picker, scroll)
+        },
         confirmButton = {
             TextButton(onClick = { onConfirm(LocalTime(picker.hour, picker.minute)) }) {
                 Text(stringResource(Res.string.action_done))
@@ -355,6 +439,12 @@ private fun TimeDialog(initial: LocalTime?, onDismiss: () -> Unit, onConfirm: (L
         },
     )
 }
+
+/** На экране ниже этого окно с циферблатом целиком не помещается. */
+private val DIAL_MIN_SCREEN_HEIGHT = 480.dp
+
+/** Как сервер называет точку старта, если это отель. */
+private const val START_HOTEL = "hotel"
 
 /** Час, с которого окно выбора времени открывается у пункта без времени. */
 private const val DEFAULT_START_HOUR = 10

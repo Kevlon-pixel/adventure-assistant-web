@@ -10,6 +10,9 @@ CREATE TABLE place (
 
 -- dirty = 1 — строка изменена на устройстве и ещё не отправлена на сервер.
 -- deleted_at — мягкое удаление: строка живёт, пока сервер не подтвердит удаление.
+-- destinations — города поездки в JSON; NULL — приложение их не знает: поездка сохранена до
+-- появления городов либо пришла от сервера, который о них не слышал.
+-- travel_profile — способ передвижения, foot или car; NULL — не выбран.
 CREATE TABLE trip (
   id TEXT NOT NULL PRIMARY KEY,
   title TEXT NOT NULL,
@@ -19,7 +22,9 @@ CREATE TABLE trip (
   cover_url TEXT,
   updated_at TEXT NOT NULL,
   deleted_at TEXT,
-  dirty INTEGER NOT NULL DEFAULT 0
+  dirty INTEGER NOT NULL DEFAULT 0,
+  destinations TEXT,
+  travel_profile TEXT
 );
 
 CREATE TABLE trip_item (
@@ -55,9 +60,11 @@ CREATE TABLE trip_note (
 CREATE INDEX trip_note_trip ON trip_note(trip_id);
 
 -- Построенные маршруты: ключ — профиль и точки, значение — ответ сервера.
+-- saved_at — когда получен, в секундах от начала эпохи.
 CREATE TABLE route_cache (
   key TEXT NOT NULL PRIMARY KEY,
-  json TEXT NOT NULL
+  json TEXT NOT NULL,
+  saved_at INTEGER NOT NULL
 );
 
 -- Мелкие значения: курсор синхронизации, кэш справочников.
@@ -87,14 +94,18 @@ selectTrip:
 SELECT * FROM trip WHERE id = ?;
 
 upsertTrip:
-INSERT OR REPLACE INTO trip(id, title, description, start_date, end_date, cover_url, updated_at, deleted_at, dirty)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT OR REPLACE INTO trip(id, title, description, start_date, end_date, cover_url, updated_at, deleted_at, dirty,
+  destinations, travel_profile)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 dirtyTrips:
 SELECT * FROM trip WHERE dirty = 1 LIMIT ?;
 
-clearTripDirty:
-UPDATE trip SET dirty = 0 WHERE id = ? AND updated_at = ?;
+setUnknownDestinations:
+UPDATE trip SET destinations = ? WHERE id = ? AND destinations IS NULL;
+
+setUnknownTravelProfile:
+UPDATE trip SET travel_profile = ? WHERE id = ? AND travel_profile IS NULL;
 
 deleteTrip:
 DELETE FROM trip WHERE id = ?;
@@ -129,9 +140,6 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 dirtyItems:
 SELECT * FROM trip_item WHERE dirty = 1 LIMIT ?;
 
-clearItemDirty:
-UPDATE trip_item SET dirty = 0 WHERE id = ? AND updated_at = ?;
-
 deleteItem:
 DELETE FROM trip_item WHERE id = ?;
 
@@ -153,28 +161,46 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
 dirtyNotes:
 SELECT * FROM trip_note WHERE dirty = 1 LIMIT ?;
 
-clearNoteDirty:
-UPDATE trip_note SET dirty = 0 WHERE id = ? AND updated_at = ?;
-
 deleteNote:
 DELETE FROM trip_note WHERE id = ?;
 
 deleteNotesOfTrip:
 DELETE FROM trip_note WHERE trip_id = ?;
 
+-- Строки, которые считаются отправленными
+
+cleanRows:
+SELECT 'trip' AS kind, id, updated_at FROM trip WHERE dirty = 0
+UNION ALL
+SELECT 'item' AS kind, id, updated_at FROM trip_item WHERE dirty = 0
+UNION ALL
+SELECT 'note' AS kind, id, updated_at FROM trip_note WHERE dirty = 0;
+
+markTripDirty:
+UPDATE trip SET dirty = 1 WHERE id = ? AND updated_at = ?;
+
+markItemDirty:
+UPDATE trip_item SET dirty = 1 WHERE id = ? AND updated_at = ?;
+
+markNoteDirty:
+UPDATE trip_note SET dirty = 1 WHERE id = ? AND updated_at = ?;
+
 -- Маршруты и мелкие значения
 
 upsertRoute:
-INSERT OR REPLACE INTO route_cache(key, json) VALUES (?, ?);
+INSERT OR REPLACE INTO route_cache(key, json, saved_at) VALUES (?, ?, ?);
 
 selectRoute:
-SELECT json FROM route_cache WHERE key = ?;
+SELECT json, saved_at FROM route_cache WHERE key = ?;
 
 putValue:
 INSERT OR REPLACE INTO kv(key, value) VALUES (?, ?);
 
 getValue:
 SELECT value FROM kv WHERE key = ?;
+
+deleteValue:
+DELETE FROM kv WHERE key = ?;
 
 -- Очистка личных данных при выходе из аккаунта (каталог и маршруты общие — остаются).
 
@@ -187,5 +213,5 @@ DELETE FROM trip_item;
 wipeNotes:
 DELETE FROM trip_note;
 
-wipeSyncCursor:
-DELETE FROM kv WHERE key = 'sync_cursor';
+wipeSyncState:
+DELETE FROM kv WHERE key IN ('sync_cursor', 'refetch_trips', 'unsent_before_upgrade', 'photo_uploads', 'photo_trash');

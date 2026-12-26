@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -31,6 +32,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,6 +43,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -72,7 +75,7 @@ private enum class TripTab(val title: StringResource) {
 }
 
 /**
- * Экран поездки. В шапке — название и даты; редкие действия (изменить, удалить) убраны в меню.
+ * Экран поездки. В шапке — название, даты и города; редкие действия (изменить, удалить) убраны в меню.
  * Ниже переключатель разделов и лента дней; у плана главное действие закреплено внизу.
  */
 @Composable
@@ -97,6 +100,11 @@ fun TripScreen(
     MessageEffect(state.message, snackbar, model::messageShown)
     val trip = state.trip
     val tab = TripTab.entries[tabIndex]
+    val dayCities = state.dayCities.map { it.name }
+    // Город, занявший несколько дней подряд, называется один раз.
+    val cities = dayCities.filterIndexed { index, name -> index == 0 || name != dayCities[index - 1] }
+    val captionStyle = MaterialTheme.typography.bodySmall
+    val captionHeight = with(LocalDensity.current) { captionStyle.lineHeight.toDp() }
 
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
@@ -108,12 +116,23 @@ fun TripScreen(
                             Text(trip.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 formatDateRange(trip.startDate, trip.endDate),
-                                style = MaterialTheme.typography.bodySmall,
+                                style = captionStyle,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
+                            if (cities.isNotEmpty()) {
+                                Text(
+                                    cities.joinToString(" – "),
+                                    style = captionStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 },
+                // Строка с городами в обычную высоту шапки не помещается.
+                expandedHeight = TopAppBarDefaults.TopAppBarExpandedHeight + if (cities.isEmpty()) 0.dp else captionHeight,
                 navigationIcon = { BackButton(onBack) },
                 actions = {
                     if (trip != null) {
@@ -164,6 +183,7 @@ fun TripScreen(
         }
 
         Column(Modifier.fillMaxSize().padding(padding)) {
+            val titles = TripTab.entries.map { stringResource(it.title) }
             SingleChoiceSegmentedButtonRow(
                 modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp),
             ) {
@@ -175,13 +195,13 @@ fun TripScreen(
                         // Галочка у выбранного сдвигала бы подпись — выбор и так виден по заливке.
                         icon = {},
                     ) {
-                        Text(stringResource(item.title))
+                        Text(titles[index], Modifier.keepWordsWhole(titles))
                     }
                 }
             }
             // Заметки относятся ко всей поездке, поэтому календарь дней над ними не показывается.
             if (tab != TripTab.Notes) {
-                DayStrip(state.days, state.day, onSelect = model::selectDay)
+                DayStrip(state.days, dayCities, state.day, onSelect = model::selectDay)
             }
             when (tab) {
                 TripTab.Plan -> PlanTab(state, model, onOpenPlace = onOpenPlace)
@@ -209,9 +229,13 @@ fun TripScreen(
     }
 }
 
-/** Календарь поездки: лента дней, выбранный день определяет содержимое плана и карты. */
+/**
+ * Календарь поездки: лента дней, выбранный день определяет содержимое плана и карты.
+ *
+ * @param cities город каждого дня; пусто — города у поездки не указаны
+ */
 @Composable
-private fun DayStrip(days: List<LocalDate>, selected: Int, onSelect: (Int) -> Unit) {
+private fun DayStrip(days: List<LocalDate>, cities: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     val listState = rememberLazyListState()
     // Выбранный день должен быть виден, даже если он далеко в ленте.
     LaunchedEffect(selected, days.size) {
@@ -242,6 +266,15 @@ private fun DayStrip(days: List<LocalDate>, selected: Int, onSelect: (Int) -> Un
                         style = MaterialTheme.typography.labelSmall,
                         color = if (chosen) colors.onPrimary.copy(alpha = 0.85f) else colors.onSurfaceVariant,
                     )
+                    cities.getOrNull(index)?.let { city ->
+                        Text(
+                            city,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 112.dp),
+                        )
+                    }
                 }
             }
         }

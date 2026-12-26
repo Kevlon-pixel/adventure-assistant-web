@@ -1,9 +1,10 @@
 package com.tripplanner.data
 
 import com.tripplanner.model.Place
-import com.tripplanner.model.Plan
 import com.tripplanner.model.PlannedItem
+import com.tripplanner.model.TravelProfile
 import com.tripplanner.model.Trip
+import com.tripplanner.model.TripDestination
 import com.tripplanner.model.TripItem
 import com.tripplanner.model.TripNote
 import com.tripplanner.model.TripSummary
@@ -16,13 +17,19 @@ import kotlinx.datetime.LocalTime
 import kotlinx.datetime.daysUntil
 
 /**
+ * Место, которое сразу попадает в план новой поездки.
+ *
+ * @property startTime время начала в виде «10:30»; null — не задано
+ */
+data class PlannedTripItem(val place: Place, val dayIndex: Int, val startTime: String?, val durationMin: Int?)
+
+/**
  * Поездки пользователя. Все операции работают с локальной базой — поэтому приложение
  * одинаково ведёт себя с сетью и без неё; отправкой на сервер занимается [SyncManager].
  */
 class TripRepository(
     private val store: LocalStore,
     private val sync: SyncManager,
-    private val photos: PhotoStore,
 ) {
     private val io = Dispatchers.Default
 
@@ -47,18 +54,22 @@ class TripRepository(
         startDate: LocalDate,
         endDate: LocalDate,
     ): String = write {
-        val existing = id?.let(store::trip)
-        val now = nowIso()
-        val trip = Trip(
-            id = existing?.id ?: newId(),
-            title = title.trim(),
-            description = description?.trim()?.takeIf { it.isNotEmpty() },
-            startDate = startDate,
-            endDate = endDate,
-            coverUrl = existing?.coverUrl,
-            updatedAt = now,
-        )
         store.transaction {
+            // Внутри транзакции синхронизация не вклинится между чтением и записью: города,
+            // которые форма не показывает, не вернутся к прежним.
+            val existing = id?.let(store::trip)
+            val now = nowIso()
+            val trip = Trip(
+                id = existing?.id ?: newId(),
+                title = title.trim(),
+                description = description.trimmedOrNull(),
+                startDate = startDate,
+                endDate = endDate,
+                coverUrl = existing?.coverUrl,
+                updatedAt = now,
+                destinations = existing?.destinations,
+                travelProfile = existing?.travelProfile,
+            )
             store.upsert(trip, dirty = true)
             // Поездку сократили — пункты из исчезнувших дней переезжают в конец последнего дня,
             // иначе они остались бы в базе, но пропали с экрана.
@@ -67,17 +78,78 @@ class TripRepository(
             for (item in store.itemsAfterDay(trip.id, lastDay)) {
                 store.upsert(item.copy(dayIndex = lastDay, position = position++, updatedAt = now), dirty = true)
             }
+            trip.id
+        }
+    }
+
+    /**
+     * Создаёт поездку вместе с городами и пунктами и возвращает её id. Пункты одного дня
+     * встают в том порядке, в каком перечислены в [planned].
+     *
+     * @param travelProfile способ передвижения; null — не выбран
+     */
+    suspend fun createTrip(
+        title: String,
+        description: String?,
+        startDate: LocalDate,
+        endDate: LocalDate,
+        destinations: List<TripDestination>,
+        planned: List<PlannedTripItem>,
+        travelProfile: TravelProfile? = null,
+    ): String = write {
+        val now = nowIso()
+        val trip = Trip(
+            id = newId(),
+            title = title.trim(),
+            description = description.trimmedOrNull(),
+            startDate = startDate,
+            endDate = endDate,
+            updatedAt = now,
+            destinations = destinations,
+            travelProfile = travelProfile,
+        )
+        store.transaction {
+            store.upsert(trip, dirty = true)
+            store.savePlaces(planned.map { it.place })
+            for ((dayIndex, day) in planned.groupBy { it.dayIndex }) {
+                day.forEachIndexed { position, item ->
+                    store.upsert(
+                        TripItem(
+                            id = newId(),
+                            tripId = trip.id,
+                            placeId = item.place.id,
+                            dayIndex = dayIndex,
+                            position = position,
+                            startTime = item.startTime?.let(LocalTime::parse),
+                            durationMin = item.durationMin,
+                            updatedAt = now,
+                        ),
+                        dirty = true,
+                    )
+                }
+            }
         }
         trip.id
     }
 
+    /** Меняет способ передвижения. Если маршрут уже считается так, ничего не записывается и не отправляется. */
+    suspend fun setTravelProfile(id: String, profile: TravelProfile) {
+        val changed = withContext(io) {
+            store.transaction {
+                val trip = store.trip(id)?.takeIf { it.deletedAt == null && it.routeProfile != profile }
+                if (trip != null) store.upsert(trip.copy(travelProfile = profile, updatedAt = nowIso()), dirty = true)
+                trip != null
+            }
+        }
+        if (changed) sync.requestSync()
+    }
+
     suspend fun deleteTrip(id: String) {
-        val localPhotos = write {
-            val trip = store.trip(id) ?: return@write emptyList()
+        write {
+            val trip = store.trip(id) ?: return@write
             val now = nowIso()
             // Достаточно пометить удалённой саму поездку: её пункты и заметки сервер и другие
             // устройства перестают показывать вместе с ней.
-            val orphaned = mutableListOf<String>()
             store.transaction {
                 store.upsert(trip.copy(deletedAt = now, updatedAt = now), dirty = true)
                 // Ещё не загруженные фото заметок этой поездки больше не нужны: ссылки на них
@@ -85,15 +157,14 @@ class TripRepository(
                 for (note in store.notes(id)) {
                     val local = note.photos.filter(::isLocalPhoto)
                     if (local.isNotEmpty()) {
-                        orphaned += local
+                        sync.discardPhotos(local)
                         // Заметка с локальной ссылкой заведомо не отправлена: пометка остаётся.
                         store.upsert(note.copy(photos = note.photos - local.toSet()), dirty = true)
                     }
                 }
             }
-            orphaned
         }
-        deleteLocalPhotos(localPhotos)
+        eraseDiscardedPhotos()
     }
 
     // --- Пункты расписания ---
@@ -162,83 +233,63 @@ class TripRepository(
      *   и только что выбранные (локальные ссылки из [PhotoStore])
      */
     suspend fun saveNote(id: String?, tripId: String, text: String, photos: List<String> = emptyList()) {
-        val removed = write {
-            val existing = id?.let(store::note)
-            val now = nowIso()
-            val note = existing?.copy(text = text.trim(), photos = photos, updatedAt = now)
-                ?: TripNote(
-                    id = newId(),
-                    tripId = tripId,
-                    text = text.trim(),
-                    photos = photos,
-                    createdAt = now,
-                    updatedAt = now,
-                )
-            store.upsert(note, dirty = true)
-            existing?.photos.orEmpty() - photos.toSet()
-        }
-        deleteLocalPhotos(removed)
-    }
-
-    suspend fun deleteNote(id: String) {
-        val removed = write {
-            val note = store.note(id) ?: return@write emptyList()
-            val now = nowIso()
-            // На сервер уходит метка удаления; ссылок на файлы устройства в ней быть не должно.
-            store.upsert(
-                note.copy(photos = note.photos.filterNot(::isLocalPhoto), deletedAt = now, updatedAt = now),
-                dirty = true,
-            )
-            note.photos
-        }
-        deleteLocalPhotos(removed)
-    }
-
-    // --- Рекомендации ---
-
-    /** Превращает сгенерированный сервером план в обычную редактируемую поездку. */
-    suspend fun createFromPlan(title: String, startDate: LocalDate, endDate: LocalDate, plan: Plan): String = write {
-        val now = nowIso()
-        val trip = Trip(
-            id = newId(),
-            title = title.trim(),
-            startDate = startDate,
-            endDate = endDate,
-            updatedAt = now,
-        )
-        store.transaction {
-            store.upsert(trip, dirty = true)
-            store.savePlaces(plan.days.flatMap { day -> day.stops.map { it.place } })
-            for (day in plan.days) {
-                day.stops.forEachIndexed { index, stop ->
-                    store.upsert(
-                        TripItem(
-                            id = newId(),
-                            tripId = trip.id,
-                            placeId = stop.place.id,
-                            dayIndex = day.dayIndex,
-                            position = index,
-                            startTime = stop.startTime,
-                            durationMin = stop.durationMin,
-                            updatedAt = now,
-                        ),
-                        dirty = true,
+        write {
+            store.transaction {
+                // Пока заметку правили, синхронизация могла сменить локальные ссылки серверными.
+                // Внутри транзакции замена не вклинится между чтением и записью.
+                val current = photos.map(sync::currentPhoto)
+                val existing = id?.let(store::note)
+                val now = nowIso()
+                val note = existing?.copy(text = text.trim(), photos = current, updatedAt = now)
+                    ?: TripNote(
+                        id = newId(),
+                        tripId = tripId,
+                        text = text.trim(),
+                        photos = current,
+                        createdAt = now,
+                        updatedAt = now,
                     )
-                }
+                store.upsert(note, dirty = true)
+                sync.discardPhotos(existing?.photos.orEmpty() - current.toSet())
             }
         }
-        trip.id
+        eraseDiscardedPhotos()
+    }
+
+    /** Действующая ссылка на снимок: после отправки заметки локальная сменяется серверной. */
+    fun currentPhoto(ref: String): String = sync.currentPhoto(ref)
+
+    suspend fun deleteNote(id: String) {
+        write {
+            store.transaction {
+                val note = store.note(id) ?: return@transaction
+                val now = nowIso()
+                // На сервер уходит метка удаления; ссылок на файлы устройства в ней быть не должно.
+                store.upsert(
+                    note.copy(photos = note.photos.filterNot(::isLocalPhoto), deletedAt = now, updatedAt = now),
+                    dirty = true,
+                )
+                sync.discardPhotos(note.photos)
+            }
+        }
+        eraseDiscardedPhotos()
+    }
+
+    /** Стирает с устройства снимки, которые так и не вошли ни в одну заметку. */
+    suspend fun discardPhotos(refs: Collection<String>) {
+        withContext(io) { sync.discardPhotos(refs) }
+        eraseDiscardedPhotos()
     }
 
     // --- Внутреннее ---
 
+    private fun String?.trimmedOrNull(): String? = this?.trim()?.takeIf { it.isNotEmpty() }
+
     private fun nextPosition(tripId: String, dayIndex: Int): Int =
         (store.itemsOfDay(tripId, dayIndex).maxOfOrNull { it.position } ?: -1) + 1
 
-    /** Стирает с устройства файлы фотографий, которые ещё не были загружены на сервер. */
-    private suspend fun deleteLocalPhotos(refs: Collection<String>) {
-        for (ref in refs) if (isLocalPhoto(ref)) photos.delete(ref)
-    }
+    /** Файлы стираются после правки: сбой её не отменяет, а оставшееся сотрётся в следующий раз. */
+    private suspend fun eraseDiscardedPhotos() = withContext(io) { sync.eraseDiscardedPhotos() }
 
     /** Выполняет правку вне главного потока и ставит синхронизацию в очередь. */
     private suspend fun <T> write(block: () -> T): T {

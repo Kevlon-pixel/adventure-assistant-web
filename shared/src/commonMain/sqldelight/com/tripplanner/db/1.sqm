@@ -1,0 +1,20 @@
+-- Города поездки. NULL — приложение их ещё не знает: так помечены все прежние поездки.
+ALTER TABLE trip ADD COLUMN destinations TEXT;
+
+-- Способ передвижения: у прежних поездок он не выбран.
+ALTER TABLE trip ADD COLUMN travel_profile TEXT;
+
+-- Среди сохранённых маршрутов могут быть бессмысленные, а когда они построены — неизвестно.
+DROP TABLE route_cache;
+
+CREATE TABLE route_cache (
+  key TEXT NOT NULL PRIMARY KEY,
+  json TEXT NOT NULL,
+  saved_at INTEGER NOT NULL
+);
+
+-- Города и способ передвижения, которые другие устройства успели сохранить на сервере, прежняя версия пропускала,
+-- а курсор двигала; с отклонённых сервером правок она снимала пометку. Метка просит один раз
+-- сверить поездки с сервером. Без курсора она не нужна: первая синхронизация и так забирает всё.
+INSERT OR REPLACE INTO kv(key, value)
+SELECT 'refetch_trips', '1' FROM kv WHERE key = 'sync_cursor';

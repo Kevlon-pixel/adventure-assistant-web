@@ -3,24 +3,32 @@ package com.tripplanner.ui
 import androidx.lifecycle.viewModelScope
 import com.tripplanner.data.CatalogRepository
 import com.tripplanner.data.MAX_NOTE_PHOTOS
+import com.tripplanner.data.MAX_NOTE_TEXT_LENGTH
 import com.tripplanner.data.MapArea
 import com.tripplanner.data.MapStyle
 import com.tripplanner.data.OfflineMapState
+import com.tripplanner.data.OfflineMapTooLargeException
 import com.tripplanner.data.OfflineMaps
 import com.tripplanner.data.PhotoStore
 import com.tripplanner.data.TripRepository
 import com.tripplanner.data.boundsOf
 import com.tripplanner.data.compressPhoto
-import com.tripplanner.data.withMargin
+import com.tripplanner.data.limitInput
+import com.tripplanner.data.offlineNeeds
+import com.tripplanner.data.planOfflineAreas
+import com.tripplanner.data.symbolCount
 import com.tripplanner.model.GeoPoint
 import com.tripplanner.model.PlannedItem
 import com.tripplanner.model.Route
 import com.tripplanner.model.TravelProfile
 import com.tripplanner.model.Trip
+import com.tripplanner.model.TripDestination
 import com.tripplanner.model.TripNote
+import com.tripplanner.model.TripStart
 import com.tripplanner.res.Res
 import com.tripplanner.res.notes_photos_partly_failed
 import com.tripplanner.res.offline_storage_failed
+import com.tripplanner.res.offline_too_large
 import com.tripplanner.ui.base.StateViewModel
 import com.tripplanner.ui.base.UiText
 import com.tripplanner.ui.base.launchCatching
@@ -32,14 +40,17 @@ import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.LocalTime
 
 /** Состояние построения маршрута дня. */
 sealed interface RouteState {
-    /** В дне меньше двух точек с координатами — строить нечего. */
+    /** В дне меньше двух точек с координатами, считая точку старта, — строить нечего. */
     data object None : RouteState
 
     data object Loading : RouteState
@@ -56,7 +67,8 @@ sealed interface RouteState {
  *   от них откажутся, их файлы нужно стереть
  */
 data class NoteEdit(val noteId: String, val text: String, val photos: List<String>, val original: List<String>) {
-    val canSave: Boolean get() = text.isNotBlank() || photos.isNotEmpty()
+    val canSave: Boolean
+        get() = (text.isNotBlank() || photos.isNotEmpty()) && text.symbolCount() <= MAX_NOTE_TEXT_LENGTH
 
     fun isNew(photo: String): Boolean = photo !in original
 }
@@ -65,6 +77,7 @@ data class NoteEdit(val noteId: String, val text: String, val photos: List<Strin
  * @property trip null — поездка ещё читается из базы
  * @property missing поездки нет: её удалили здесь или на другом устройстве — экрану пора закрыться
  * @property items, notes null — список ещё читается из базы; пустой — данных действительно нет
+ * @property routeAttempt номер попытки построить маршрут: растёт, когда пользователь просит повторить
  * @property draftText, draftPhotos новая, ещё не отправленная заметка
  * @property importingPhotos true, пока выбранные снимки сжимаются и сохраняются на устройстве
  */
@@ -74,8 +87,8 @@ data class TripState(
     val items: List<PlannedItem>? = null,
     val notes: List<TripNote>? = null,
     val selectedDay: Int = 0,
-    val profile: TravelProfile = TravelProfile.Foot,
     val route: RouteState = RouteState.None,
+    val routeAttempt: Int = 0,
     val offlineMap: OfflineMapState = OfflineMapState.Unknown,
     val draftText: String = "",
     val draftPhotos: List<String> = emptyList(),
@@ -83,6 +96,8 @@ data class TripState(
     val importingPhotos: Boolean = false,
     val message: UiText? = null,
 ) {
+    val profile: TravelProfile get() = trip?.routeProfile ?: TravelProfile.Foot
+
     /** Дни поездки по порядку: индекс — номер дня, которым помечены пункты расписания. */
     val days: List<LocalDate> get() = trip?.let { tripDays(it.startDate, it.endDate) }.orEmpty()
 
@@ -91,11 +106,45 @@ data class TripState(
 
     val dayItems: List<PlannedItem>? get() = items?.filter { it.item.dayIndex == day }
 
+    /** Город каждого дня; пусто — города у поездки не указаны. */
+    val dayCities: List<TripDestination> get() = citiesByDay(trip?.destinations.orEmpty(), days.size)
+
+    /** Откуда начинается выбранный день; null — точка старта не задана. */
+    val dayStart: TripStart? get() = dayCities.getOrNull(day)?.start
+
+    /** Точки старта всех дней поездки, каждая один раз. */
+    val starts: List<TripStart> get() = dayCities.mapNotNull { it.start }.distinct()
+
     /** Участок, в который попадают все точки всех дней поездки; null — точек с координатами нет. */
-    val mapBounds: MapArea? get() = boundsOf(items.orEmpty().mapNotNull { it.point() })
+    val mapBounds: MapArea? get() = boundsOf(items.orEmpty().mapNotNull { it.point() } + starts.map { it.point })
+
+    /** Что должно быть на карте, сохранённой для работы без сети; пусто — сохранять нечего. */
+    val mapNeeds: List<MapArea>
+        get() = offlineNeeds(items.orEmpty().mapNotNull { it.point() }, starts.map { it.point }, dayCities.distinct())
+
+    /**
+     * Точки маршрута дня по порядку. День с точкой старта начинается и заканчивается в ней.
+     * Пока поездка не прочитана, точка старта неизвестна и строить маршрут рано.
+     */
+    fun routePoints(day: Int): List<GeoPoint> {
+        if (trip == null) return emptyList()
+        val places = items.orEmpty().filter { it.item.dayIndex == day }.mapNotNull { it.point() }
+        val start = dayCities.getOrNull(day)?.start?.point
+        return if (start == null || places.isEmpty()) places else listOf(start) + places + start
+    }
 
     val canSendDraft: Boolean get() = !importingPhotos && (draftText.isNotBlank() || draftPhotos.isNotEmpty())
     val canAddDraftPhoto: Boolean get() = !importingPhotos && draftPhotos.size < MAX_NOTE_PHOTOS
+}
+
+/**
+ * Город каждого из [days] дней поездки. Даты могли изменить, не трогая городов: лишние дни
+ * относятся к последнему городу, а не поместившиеся не показываются.
+ */
+internal fun citiesByDay(destinations: List<TripDestination>, days: Int): List<TripDestination> {
+    val last = destinations.lastOrNull() ?: return emptyList()
+    val planned = destinations.flatMap { city -> List(city.days) { city } }
+    return List(days) { planned.getOrElse(it) { last } }
 }
 
 internal fun PlannedItem.point(): GeoPoint? {
@@ -116,21 +165,45 @@ class TripViewModel(
     // Загрузка карты не привязана к экрану: начатая, она продолжается и после ухода с него.
     private val appScope: CoroutineScope,
 ) : StateViewModel<TripState>(TripState()) {
+    /** Записи идут в фоне: без очереди из двух быстрых нажатий могло бы победить первое. */
+    private val profileEdits = Mutex()
 
     init {
         viewModelScope.launch {
             trips.observeTrip(tripId).collect { trip -> update { it.copy(trip = trip, missing = trip == null) } }
         }
         viewModelScope.launch { trips.observeItems(tripId).collect { list -> update { it.copy(items = list) } } }
-        viewModelScope.launch { trips.observeNotes(tripId).collect { list -> update { it.copy(notes = list) } } }
+        viewModelScope.launch { trips.observeNotes(tripId).collect(::showNotes) }
         viewModelScope.launch { offlineMaps.observe(tripId).collect { map -> update { it.copy(offlineMap = map) } } }
-        // Маршрут пересчитывается, когда меняется выбранный день, состав или порядок его точек
-        // либо способ передвижения. Правки времени и заметок на маршрут не влияют.
+        // Отказ мог случиться, пока экран был закрыт: о причине говорим при возвращении.
         viewModelScope.launch {
-            state.map { it.profile to it.dayItems.orEmpty().mapNotNull { planned -> planned.point() } }
+            offlineMaps.refused(tripId).filter { it }.collect {
+                update { it.copy(message = uiText(Res.string.offline_too_large)) }
+                offlineMaps.refusalShown(tripId)
+            }
+        }
+        // Маршрут пересчитывается, когда меняется выбранный день, состав или порядок его точек,
+        // точка старта либо способ передвижения, и когда просят повторить. Правки времени и заметок на маршрут
+        // не влияют.
+        viewModelScope.launch {
+            state
+                .map { Triple(it.profile, it.routePoints(it.day), it.routeAttempt) }
                 .distinctUntilChanged()
                 .collectLatest { (profile, points) -> buildRoute(profile, points) }
         }
+    }
+
+    /**
+     * Синхронизация могла заменить локальные ссылки на снимки серверными и стереть файлы:
+     * в открытом окне правки ссылки меняются следом.
+     */
+    private fun showNotes(notes: List<TripNote>) = update { state ->
+        state.copy(
+            notes = notes,
+            noteEdit = state.noteEdit?.let { edit ->
+                edit.copy(photos = edit.photos.map(trips::currentPhoto), original = edit.original.map(trips::currentPhoto))
+            },
+        )
     }
 
     private suspend fun buildRoute(profile: TravelProfile, points: List<GeoPoint>) {
@@ -149,9 +222,14 @@ class TripViewModel(
         update { it.copy(route = result) }
     }
 
+    /** Строит маршрут заново после сбоя — например, когда связь вернулась. */
+    fun retryRoute() = update { if (it.route is RouteState.Failed) it.copy(routeAttempt = it.routeAttempt + 1) else it }
+
     fun selectDay(day: Int) = update { it.copy(selectedDay = day) }
 
-    fun setProfile(profile: TravelProfile) = update { it.copy(profile = profile) }
+    /** Выбор хранится в поездке: с ним она откроется в следующий раз и на других устройствах. */
+    fun setProfile(profile: TravelProfile) =
+        edit { profileEdits.withLock { trips.setTravelProfile(tripId, profile) } }
 
     /** Экран закрывается сам: удалённая поездка пропадает из базы, и состояние получает missing. */
     fun delete() = edit { trips.deleteTrip(tripId) }
@@ -168,15 +246,20 @@ class TripViewModel(
     // --- Карта без сети ---
 
     /**
-     * Сохраняет карту всей поездки в выбранном виде, с полями вокруг крайних точек, и маршруты
+     * Сохраняет карту всей поездки в выбранном виде — окрестности каждого города — и маршруты
      * всех её дней для обоих способов передвижения: без сети маршрут уже не построить.
      */
     fun downloadMap(style: MapStyle) {
-        val area = current.mapBounds?.withMargin() ?: return
-        offlineMapAction { offlineMaps.download(tripId, area, style) }
-        val days = current.items.orEmpty().groupBy { it.item.dayIndex }.values
-            .map { day -> day.mapNotNull { it.point() } }
-            .filter { it.size >= 2 }
+        val needs = current.mapNeeds
+        if (needs.isEmpty()) return
+        offlineMapAction {
+            offlineMaps.download(tripId, planOfflineAreas(needs) ?: throw OfflineMapTooLargeException(), style)
+        }
+        saveRoutes()
+    }
+
+    private fun saveRoutes() {
+        val days = current.run { days.indices.map(::routePoints) }.filter { it.size >= 2 }
         appScope.launch {
             for (points in days) {
                 for (profile in TravelProfile.entries) {
@@ -188,19 +271,29 @@ class TripViewModel(
         }
     }
 
-    fun resumeMapDownload() = offlineMapAction { offlineMaps.resume(tripId) }
+    /** Докачивает карту и маршруты: приложение могли закрыть раньше, чем сохранилось то и другое. */
+    fun resumeMapDownload() {
+        offlineMapAction { offlineMaps.resume(tripId) }
+        saveRoutes()
+    }
+
+    /** Отменяет незаконченную загрузку; карта, сохранённая раньше, остаётся. */
+    fun cancelMapDownload() = offlineMapAction { offlineMaps.cancelDownload(tripId) }
 
     fun removeMap() = offlineMapAction { offlineMaps.remove(tripId) }
 
     private fun offlineMapAction(action: suspend () -> Unit) {
         appScope.launchCatching(
-            onError = { update { it.copy(message = uiText(Res.string.offline_storage_failed)) } },
+            onError = { e ->
+                val text = if (e is OfflineMapTooLargeException) Res.string.offline_too_large else Res.string.offline_storage_failed
+                update { it.copy(message = uiText(text)) }
+            },
         ) { action() }
     }
 
     // --- Заметки и фотографии ---
 
-    fun setDraftText(text: String) = update { it.copy(draftText = text) }
+    fun setDraftText(text: String) = update { it.copy(draftText = limitInput(it.draftText, text, MAX_NOTE_TEXT_LENGTH)) }
 
     /** Сохраняет новую заметку из черновика вместе с прикреплёнными к нему фотографиями. */
     fun sendDraft() {
@@ -218,12 +311,16 @@ class TripViewModel(
     fun startNoteEdit(note: TripNote) =
         update { it.copy(noteEdit = NoteEdit(note.id, note.text, note.photos, original = note.photos)) }
 
-    fun setNoteText(text: String) = update { it.copy(noteEdit = it.noteEdit?.copy(text = text)) }
+    fun setNoteText(text: String) = update { state ->
+        state.copy(noteEdit = state.noteEdit?.let { it.copy(text = limitInput(it.text, text, MAX_NOTE_TEXT_LENGTH)) })
+    }
 
     fun removeNotePhoto(photo: String) {
         val edit = current.noteEdit ?: return
-        update { it.copy(noteEdit = edit.copy(photos = edit.photos - photo)) }
-        if (edit.isNew(photo)) discardPhotos(listOf(photo))
+        // Экран мог назвать снимок ещё локальной ссылкой, которую в окне уже сменила серверная.
+        val refs = setOf(photo, trips.currentPhoto(photo))
+        update { it.copy(noteEdit = edit.copy(photos = edit.photos - refs)) }
+        if (refs.all(edit::isNew)) discardPhotos(listOf(photo))
     }
 
     fun saveNoteEdit() {
@@ -278,7 +375,7 @@ class TripViewModel(
     fun messageShown() = update { it.copy(message = null) }
 
     /** Стирает с устройства снимки, которые так и не вошли ни в одну заметку. */
-    private fun discardPhotos(refs: List<String>) = edit { refs.forEach { photos.delete(it) } }
+    private fun discardPhotos(refs: List<String>) = edit { trips.discardPhotos(refs) }
 
     private fun edit(block: suspend () -> Unit) {
         launch(onError = { e -> update { it.copy(message = e.toUiText()) } }) { block() }

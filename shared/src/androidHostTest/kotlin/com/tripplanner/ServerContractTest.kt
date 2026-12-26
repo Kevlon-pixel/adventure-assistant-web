@@ -16,8 +16,12 @@ import com.tripplanner.model.RouteRequest
 import com.tripplanner.model.SyncRequest
 import com.tripplanner.model.TravelProfile
 import com.tripplanner.model.Trip
+import com.tripplanner.model.TripDestination
 import com.tripplanner.model.TripItem
 import com.tripplanner.model.TripNote
+import com.tripplanner.model.TripPlanDestination
+import com.tripplanner.model.TripPlanRequest
+import com.tripplanner.model.TripStart
 import com.tripplanner.model.UserUpdate
 import io.ktor.client.request.get
 import io.ktor.http.HttpStatusCode
@@ -63,6 +67,32 @@ class ServerContractTest {
         val guestStop = guestPlan.days.single().stops.first().place
         val guestRoute = api.route(RouteRequest(TravelProfile.Foot, listOf(guestStart, GeoPoint(guestStop.lat, guestStop.lon))))
         assertTrue(guestRoute.distanceM > 0)
+        // План поездки: важное место вне интересов предлагается отдельно и встаёт в план по просьбе.
+        val tripRequest = TripPlanRequest(
+            destinations = listOf(
+                TripPlanDestination(null, guestCity.name, guestCity.lat, guestCity.lon, radiusKm = 5.0, days = 1, start = null),
+            ),
+            interests = listOf("beach"),
+            profile = TravelProfile.Foot,
+            pace = Pace.Normal,
+        )
+        val tripPlan = api.tripPlan(tripRequest)
+        assertTrue(tripPlan.unplacedPlaceIds.isEmpty())
+        val highlight = tripPlan.highlights.first()
+        assertEquals(0, highlight.destinationIndex)
+        assertTrue(tripPlan.days.none { day -> day.stops.any { it.place.id == highlight.place.id } })
+        val withHighlight = api.tripPlan(tripRequest.copy(includePlaceIds = listOf(highlight.place.id)))
+        val placed = withHighlight.days.any { day -> day.stops.any { it.place.id == highlight.place.id } }
+        assertEquals(!placed, highlight.place.id in withHighlight.unplacedPlaceIds)
+        // Адрес точки знает внешний источник: он вправе не ответить, но тогда сервер называет срок.
+        try {
+            val address = api.address(GeoPoint(54.70640, 20.51170))
+            assertTrue(address.address.orEmpty().isNotBlank())
+            assertTrue(address.attribution.orEmpty().isNotBlank())
+        } catch (e: ApiException) {
+            assertEquals(503, e.status)
+            assertTrue(e.retryAfterS != null)
+        }
         // Остальное требует входа; отказ не должен считаться истёкшей сессией другого пользователя.
         assertEquals(401, assertFailsWith<ApiException> { api.me() }.status)
 
@@ -90,6 +120,17 @@ class ServerContractTest {
 
         // Синхронизация: отправленное возвращается без потерь
         val trip = Trip(newId(), "Контрактная поездка", "Описание", LocalDate(2027, 5, 1), LocalDate(2027, 5, 2), updatedAt = nowIso())
+            .copy(
+                destinations = listOf(
+                    TripDestination(
+                        destinationId = 1, name = "Калининград", region = "Калининградская область", countryCode = "RU",
+                        country = "Россия", lat = 54.7065, lon = 20.511, radiusKm = 15.0, days = 1,
+                        start = TripStart("hotel", "Отель", 54.7075, 20.517, hotelId = "17"),
+                    ),
+                    TripDestination(name = "Зеленоградск", lat = 54.96, lon = 20.48, radiusKm = 2.5, days = 1),
+                ),
+                travelProfile = TravelProfile.Car,
+            )
         val item = TripItem(
             newId(), trip.id, placeId = place.id, dayIndex = 1, position = 0,
             startTime = LocalTime(10, 30), durationMin = 45, updatedAt = nowIso(),
@@ -105,9 +146,22 @@ class ServerContractTest {
         assertEquals("Заметка", synced.notes.single().text)
         assertEquals(item.id, synced.notes.single().itemId)
         assertEquals(place.id, synced.places.single().id)
+        assertTrue(synced.knowsTravelProfile)
+        // Чего приложение о поездке не знает, того не присылает: на сервере города и способ остаются.
+        val renamed = trip.copy(title = "Переименована", destinations = null, travelProfile = null, updatedAt = nowIso())
+        val kept = api.sync(SyncRequest(0, listOf(renamed), emptyList(), emptyList())).trips.single()
+        assertEquals("Переименована", kept.title)
+        assertEquals(trip.destinations to trip.travelProfile, kept.destinations to kept.travelProfile)
+        // Способ не выбран — поле в ответе всё равно есть.
+        val plain = trip.copy(id = newId(), travelProfile = null, updatedAt = nowIso())
+        val unset = api.sync(SyncRequest(synced.cursor, listOf(plain), emptyList(), emptyList()))
+        assertTrue(unset.knowsTravelProfile)
+        assertEquals(null, unset.trips.first { it.id == plain.id }.travelProfile)
+        api.sync(SyncRequest(0, listOf(plain.copy(deletedAt = nowIso(), updatedAt = nowIso())), emptyList(), emptyList()))
         // Второе устройство получает то же самое, а после курсора — ничего.
         assertEquals(listOf(trip.id), api.sync(SyncRequest(0, emptyList(), emptyList(), emptyList())).trips.map { it.id })
-        assertTrue(api.sync(SyncRequest(synced.cursor, emptyList(), emptyList(), emptyList())).trips.isEmpty())
+        val latest = api.sync(SyncRequest(0, emptyList(), emptyList(), emptyList())).cursor
+        assertTrue(api.sync(SyncRequest(latest, emptyList(), emptyList(), emptyList())).trips.isEmpty())
 
         // Фотография: загрузка настоящего JPEG и заметка со ссылкой на него
         val photoUrl = api.uploadImage(sampleJpeg())
@@ -131,6 +185,8 @@ class ServerContractTest {
         val start = GeoPoint(city.lat, city.lon)
         val route = api.route(RouteRequest(TravelProfile.Foot, listOf(start, GeoPoint(place.lat, place.lon))))
         assertTrue(route.geometry.coordinates.size >= 2 && route.legs.size == 1 && route.distanceM > 0)
+        // Подпись источника есть у маршрута по дорогам и только у него.
+        assertEquals(!route.approximate, !route.attribution.isNullOrBlank())
         val plan = api.plan(PlanRequest(start, days = 2, interests = listOf("museum"), profile = TravelProfile.Foot, pace = Pace.Normal, dayStart = LocalTime(10, 0)))
         assertEquals(listOf(0, 1), plan.days.map { it.dayIndex })
         assertTrue(plan.days.first().stops.isNotEmpty())

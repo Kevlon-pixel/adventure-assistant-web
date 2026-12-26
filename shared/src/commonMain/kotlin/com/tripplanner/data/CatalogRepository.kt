@@ -6,29 +6,32 @@ import com.tripplanner.model.CategoryCreate
 import com.tripplanner.model.CategoryUpdate
 import com.tripplanner.model.City
 import com.tripplanner.model.GeoPoint
-import com.tripplanner.model.Pace
 import com.tripplanner.model.Place
 import com.tripplanner.model.PlaceDraft
 import com.tripplanner.model.PlacePage
-import com.tripplanner.model.Plan
-import com.tripplanner.model.PlanRequest
 import com.tripplanner.model.Route
 import com.tripplanner.model.RouteRequest
 import com.tripplanner.model.TravelProfile
 import kotlin.math.roundToLong
+import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.days
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
-import kotlinx.datetime.LocalTime
 import kotlinx.serialization.builtins.ListSerializer
 
 /**
- * Каталог достопримечательностей, маршруты и рекомендации — всё, что считает сервер.
+ * Каталог достопримечательностей и маршруты — всё, что считает сервер.
  * Ответы сохраняются на устройстве, чтобы уже виденное открывалось без сети.
  */
-class CatalogRepository(private val store: LocalStore, private val api: Api) {
+class CatalogRepository(
+    private val store: LocalStore,
+    private val api: Api,
+    private val clock: Clock = Clock.System,
+) {
     private val io = Dispatchers.Default
 
     private val _version = MutableStateFlow(0)
@@ -117,38 +120,37 @@ class CatalogRepository(private val store: LocalStore, private val api: Api) {
     }
 
     /**
-     * Маршрут через точки по порядку. Однажды построенный маршрут хранится на устройстве:
-     * те же точки дают тот же путь, поэтому повторно сервер не нужен — в том числе офлайн.
+     * Маршрут через точки по порядку. Построенный маршрут хранится на устройстве и месяц
+     * показывается без обращения к серверу; более старый — только когда нет сети.
+     *
+     * Точек больше, чем сервер принимает за раз, — маршрут строится частями и складывается.
      */
     suspend fun route(profile: TravelProfile, points: List<GeoPoint>): Route {
+        if (points.size <= MAX_ROUTE_POINTS) return routePart(profile, points)
+        // Соседние части делят точку: последняя в одной — первая в следующей.
+        return points.windowed(MAX_ROUTE_POINTS, step = MAX_ROUTE_POINTS - 1, partialWindows = true)
+            .filter { it.size >= 2 }
+            .map { routePart(profile, it) }
+            .reduce(::joinRoutes)
+    }
+
+    private suspend fun routePart(profile: TravelProfile, points: List<GeoPoint>): Route {
         val key = routeKey(profile, points)
         val cached = withContext(io) { store.route(key) }
-        if (cached != null) return cached
-        val route = api.route(RouteRequest(profile, points))
+        // Отрицательный возраст — часы устройства перевели назад: срок такой записи неизвестен.
+        if (cached != null && clock.now() - cached.savedAt in Duration.ZERO..ROUTE_LIFETIME) return cached.route
+        val route = try {
+            api.route(RouteRequest(profile, points))
+        } catch (e: NetworkException) {
+            return cached?.route ?: throw e
+        }
         // Приближённый маршрут (сервер остался без маршрутизатора) не запоминаем:
         // в следующий раз нужен настоящий.
         if (!route.approximate) {
-            withContext(io) { store.saveRoute(key, route) }
+            withContext(io) { store.saveRoute(key, route, clock.now()) }
         }
         return route
     }
-
-    suspend fun plan(
-        start: GeoPoint,
-        days: Int,
-        interests: List<String>,
-        profile: TravelProfile,
-        pace: Pace,
-    ): Plan = api.plan(
-        PlanRequest(
-            start = start,
-            days = days,
-            interests = interests,
-            profile = profile,
-            pace = pace,
-            dayStart = DAY_START,
-        ),
-    )
 
     private suspend fun <T> cachedList(
         key: String,
@@ -168,10 +170,23 @@ class CatalogRepository(private val store: LocalStore, private val api: Api) {
         const val KEY_CATEGORIES = "categories"
         const val KEY_CITIES = "cities"
 
-        /** С какого часа сервер начинает день в подобранном маршруте. */
-        val DAY_START = LocalTime(10, 0)
+        /** Сколько точек сервер принимает в одном маршруте. */
+        const val MAX_ROUTE_POINTS = 50
+
+        /** Дороги меняются: маршрут старше этого срока строится заново. */
+        val ROUTE_LIFETIME = 30.days
     }
 }
+
+/** Два маршрута подряд: второй начинается там, где закончился первый. */
+private fun joinRoutes(first: Route, second: Route) = first.copy(
+    distanceM = first.distanceM + second.distanceM,
+    durationS = first.durationS + second.durationS,
+    geometry = first.geometry.copy(coordinates = first.geometry.coordinates + second.geometry.coordinates),
+    legs = first.legs + second.legs,
+    approximate = first.approximate || second.approximate,
+    attribution = first.attribution ?: second.attribution,
+)
 
 /** Ключ кэша маршрута. Координаты округляются до ~1 м, как и на сервере. */
 fun routeKey(profile: TravelProfile, points: List<GeoPoint>): String =
