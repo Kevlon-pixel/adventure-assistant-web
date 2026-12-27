@@ -35,7 +35,7 @@ class ProfileInterestsTest : ScreenModelTest() {
         "role":"user","interests":${body.substringAfter("\"interests\":").substringBefore("]")}]}"""
 
     private fun Env.model() =
-        ProfileViewModel(auth, catalog, push, MapPreferences(MapSettings()), session).tracked()
+        ProfileViewModel(auth, catalog, push, MapPreferences(MapSettings()), session, trips).tracked()
 
     /** Последняя запущенная моделью задача: сразу после нажатия — сохранение интересов. */
     private fun ProfileViewModel.lastJob() = viewModelScope.coroutineContext.job.children.last()

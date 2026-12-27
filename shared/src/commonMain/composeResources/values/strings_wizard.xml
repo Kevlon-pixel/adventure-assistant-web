@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Мастер новой поездки: страна, начало дня, дорога и время посещения. -->
+<resources>
+    <string name="country_search">Найти страну</string>
+    <string name="country_everywhere">Искать по всему миру</string>
+    <string name="country_everywhere_hint">Если нужной страны нет в списке</string>
+    <string name="country_world">Весь мир</string>
+    <string name="country_back">Назад</string>
+    <string name="country_back_label">Назад к списку стран</string>
+    <string name="country_cancel">Отменить выбор</string>
+    <string name="country_cancel_label">Отменить выбор страны</string>
+    <string name="country_nothing">Такой страны нет в списке</string>
+    <string name="country_nothing_hint">Проверьте название или ищите город по всему миру</string>
+    <string name="country_slow">Страны загружаются слишком долго</string>
+    <string name="country_failed">Не удалось загрузить список стран</string>
+    <string name="country_unavailable">Город можно найти и без страны, по всему миру</string>
+    <string name="where_nothing_in_country">Поиск идёт только в выбранной стране. Проверьте название, вернитесь к списку стран или выберите место на карте</string>
+
+    <string name="where_add_more">Добавить ещё город</string>
+
+    <!-- Главная кнопка шага: куда она ведёт -->
+    <string name="next_dates">Далее: даты</string>
+    <string name="next_city_days">Далее: дни по городам</string>
+    <string name="next_start">Далее: точка старта</string>
+    <string name="next_city_start">Далее: %1$s</string>
+    <string name="next_fill">Далее: заполнение</string>
+    <string name="next_interests">Далее: интересы</string>
+    <string name="next_travel">Далее: передвижение</string>
+    <string name="next_plan">Далее: готовый план</string>
+    <string name="next_name">Далее: название</string>
+
+    <string name="when_past">Первый день поездки уже прошёл. Выберите даты заново</string>
+
+    <string name="start_undecided">Пока не знаю</string>
+    <string name="start_undecided_hint">День начнётся с первого места</string>
+
+    <!-- Отель на карте -->
+    <string name="hotel_on_map">На карте</string>
+    <string name="hotel_on_map_label">На карте: %1$s</string>
+    <string name="hotel_choose">Выбрать этот отель</string>
+    <string name="hotel_chosen">Этот отель выбран</string>
+    <string name="hotel_back">Назад</string>
+    <string name="hotel_back_to_list">Назад к списку</string>
+    <string name="hotel_map_failed">Карта не загрузилась. Отель можно выбрать и без неё</string>
+
+    <string name="travel_by_foot">пешком</string>
+    <string name="travel_by_car">на такси или машине</string>
+    <string name="wizard_day_total">Весь день %1$s</string>
+    <string name="plan_change_duration">Изменить время посещения «%1$s»</string>
+
+    <!-- Подписи нового вида: части фразы разделены запятой, а не точкой -->
+    <string name="wizard_step_of">%1$d из %2$d</string>
+    <string name="when_change">%1$s, изменить</string>
+    <string name="wizard_day_title">День %1$d, %2$s</string>
+    <string name="wizard_day_summary">Дорога %1$s %2$s, весь день %3$s</string>
+    <string name="wizard_return_time">Время примерное</string>
+</resources>

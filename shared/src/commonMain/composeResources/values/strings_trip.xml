@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Тексты экрана поездки, которым не нашлось места среди общих: время посещения, способ в пути, календарь. -->
+<resources>
+    <string name="duration_title">Время посещения</string>
+    <string name="duration_hours">%1$d ч</string>
+    <string name="duration_minutes">%1$d мин</string>
+    <string name="duration_less_hours">Убавить час</string>
+    <string name="duration_more_hours">Прибавить час</string>
+    <string name="duration_less_minutes">Убавить %1$d минут</string>
+    <string name="duration_more_minutes">Прибавить %1$d минут</string>
+    <string name="duration_shift">Сдвинуть следующие места дня</string>
+    <string name="duration_shift_failed">Время посещения изменено, а следующие места остались на своём времени: сдвиг перенёс бы их за полночь</string>
+    <!-- Способ внутри фразы о дороге: «45 мин пешком» -->
+    <string name="way_foot">пешком</string>
+    <string name="way_car">на такси или машине</string>
+    <string name="trip_tab_calendar">Календарь</string>
+    <string name="calendar_previous_month">Предыдущий месяц</string>
+    <string name="calendar_next_month">Следующий месяц</string>
+    <string name="calendar_open_plan">План дня</string>
+    <!-- Конец дня: дорога обратно и всё время вместе с посещениями -->
+    <string name="plan_return">Возвращение</string>
+    <string name="plan_return_hint">%1$s, время примерное</string>
+    <string name="plan_return_to">Возвращение: %1$s</string>
+    <string name="plan_return_at">Примерно в %1$s</string>
+    <string name="plan_total">Весь день %1$s</string>
+    <!-- Перегруженный день: и в плане поездки, и в мастере -->
+    <string name="day_load_long">%1$s вместе с дорогой: для одного дня это много</string>
+    <string name="day_load_long_at_least">Не меньше %1$s вместе с дорогой: для одного дня это много</string>
+    <string name="day_load_past_midnight">День закончится после полуночи: нужно %1$s вместе с дорогой</string>
+    <string name="day_load_overflow">Места не помещаются в один день: нужно %1$s вместе с дорогой</string>
+    <!-- Подставляется в тексты выше: «нужно не меньше 14 ч вместе с дорогой» -->
+    <string name="day_load_at_least">не меньше %1$s</string>
+    <string name="day_too_far_foot">Места слишком далеко друг от друга: пешком за день не обойти</string>
+    <string name="day_too_far_car">Места слишком далеко друг от друга: за день не объехать</string>
+    <!-- Значок на узкой карте: открывает подпись об источнике данных -->
+    <string name="map_sources">Источники карты</string>
+    <!-- Дорога: «28 мин пешком, 2,1 км» между местами, «8,9 км, 1 ч 58 мин» за день -->
+    <string name="plan_travel">%1$s %2$s, %3$s</string>
+    <string name="plan_travel_approximate">%1$s %2$s, %3$s, по прямой</string>
+    <string name="road">%1$s, %2$s</string>
+    <string name="road_approximate">%1$s, %2$s, по прямой</string>
+    <!-- Короткая подпись кнопки «Добавить место» в полосе с итогом дня -->
+    <string name="plan_add_short">Место</string>
+    <!-- «вс, 10 января, Токио» и «День 1, Токио» -->
+    <string name="trip_day_city">%1$s, %2$s</string>
+</resources>

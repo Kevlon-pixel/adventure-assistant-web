@@ -1,6 +1,7 @@
 package com.tripplanner.ui
 
 import com.tripplanner.model.AppJson
+import com.tripplanner.model.Country
 import com.tripplanner.model.Destination
 import com.tripplanner.model.GeoPoint
 import com.tripplanner.model.Pace
@@ -22,6 +23,8 @@ internal data class KnownAddress(val point: GeoPoint, val address: PointAddress)
 @Serializable
 internal data class WizardSnapshot(
     val step: WizardStep,
+    val whereStage: WhereStage? = null,
+    val country: Country? = null,
     val cities: List<Destination>,
     val mapCenter: GeoPoint,
     val mapZoom: Double,
@@ -32,6 +35,7 @@ internal data class WizardSnapshot(
     val ownDays: Map<String, Int>,
     val startCity: Int,
     val starts: Map<String, TripStart>,
+    val undecided: Set<String> = emptySet(),
     val addresses: List<KnownAddress> = emptyList(),
     val fill: TripFill?,
     val interests: Set<String>,
@@ -40,6 +44,8 @@ internal data class WizardSnapshot(
     val pace: Pace,
     val removed: Set<String>,
     val removedFrom: TripPlanRequest? = null,
+    val durations: Map<String, Int> = emptyMap(),
+    val durationsFrom: TripPlanRequest? = null,
     val included: Map<String, List<IncludedPlace>> = emptyMap(),
     val withoutPlan: Boolean,
     val ownTitle: String?,
@@ -50,6 +56,9 @@ internal data class WizardSnapshot(
         get() = TripWizardState(
             // Подобранный план не хранится: чтобы сохранить поездку с ним, его нужно подобрать снова.
             step = if (step == WizardStep.Name && fill == TripFill.Auto && !withoutPlan) WizardStep.Plan else step,
+            // Прежняя версия о стране не спрашивала: с выбранными городами мастер открывается на карте.
+            whereStage = whereStage ?: if (cities.isEmpty()) WhereStage.Country else WhereStage.Map,
+            country = country,
             cities = cities,
             start = start,
             end = end,
@@ -58,6 +67,7 @@ internal data class WizardSnapshot(
             ownDays = ownDays,
             startCity = startCity,
             starts = starts,
+            undecided = undecided,
             addresses = addresses.associate { it.point to it.address },
             fill = fill,
             interests = interests,
@@ -66,6 +76,8 @@ internal data class WizardSnapshot(
             pace = pace,
             removed = removed,
             removedFrom = removedFrom,
+            durations = durations,
+            durationsFrom = durationsFrom,
             included = included,
             withoutPlan = withoutPlan,
             ownTitle = ownTitle,
@@ -76,6 +88,8 @@ internal data class WizardSnapshot(
     companion object {
         fun of(state: TripWizardState, camera: MapCamera) = WizardSnapshot(
             step = state.step,
+            whereStage = state.whereStage,
+            country = state.country,
             cities = state.cities,
             mapCenter = camera.center,
             mapZoom = camera.zoom,
@@ -86,8 +100,9 @@ internal data class WizardSnapshot(
             ownDays = state.ownDays,
             startCity = state.startCity,
             starts = state.starts,
-            // Выбранные точки и центры городов: об одной точке источник не спрашивают дважды.
-            addresses = (state.starts.values.map { it.point } + state.cities.map { it.point }).distinct().mapNotNull { point ->
+            undecided = state.undecided,
+            // Об одной точке источник не спрашивают дважды.
+            addresses = state.starts.values.map { it.point }.distinct().mapNotNull { point ->
                 state.addresses[point]?.let { KnownAddress(point, it) }
             },
             fill = state.fill,
@@ -97,6 +112,8 @@ internal data class WizardSnapshot(
             pace = state.pace,
             removed = state.removed,
             removedFrom = state.removedFrom,
+            durations = state.durations,
+            durationsFrom = state.durationsFrom,
             included = state.included,
             withoutPlan = state.withoutPlan,
             ownTitle = state.ownTitle,

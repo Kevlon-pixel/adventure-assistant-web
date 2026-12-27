@@ -1,30 +1,20 @@
 package com.tripplanner.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -33,6 +23,7 @@ import com.tripplanner.AppGraph
 import com.tripplanner.data.SyncManager
 import com.tripplanner.data.TripRepository
 import com.tripplanner.model.TripSummary
+import com.tripplanner.model.active
 import com.tripplanner.res.Res
 import com.tripplanner.res.action_retry
 import com.tripplanner.res.tab_trips
@@ -47,28 +38,49 @@ import com.tripplanner.ui.base.StateViewModel
 import com.tripplanner.ui.base.UiText
 import com.tripplanner.ui.base.resolve
 import com.tripplanner.ui.base.toUiText
+import com.tripplanner.ui.kit.RouteBanner
+import com.tripplanner.ui.kit.RouteButton
+import com.tripplanner.ui.kit.RouteHeader
+import com.tripplanner.ui.kit.RouteIcons
+import com.tripplanner.ui.kit.RouteRefreshBox
+import com.tripplanner.ui.kit.RouteSpinner
+import com.tripplanner.ui.kit.ScreenPadding
+import com.tripplanner.ui.kit.TripSign
+import com.tripplanner.ui.kit.cityDays
 import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalDate
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * @property trips null — список ещё читается из базы
+ * @property all все поездки вместе с архивными; null — список ещё читается из базы
+ * @property today поездки, которые закончились раньше этого дня, лежат в архиве
  * @property attempt номер попытки обновления: при повторе скелетон и его таймер начинаются заново
  */
 data class TripsState(
-    val trips: List<TripSummary>? = null,
+    val today: LocalDate,
+    val all: List<TripSummary>? = null,
     val syncing: Boolean = false,
     val syncError: UiText? = null,
     val refreshing: Boolean = false,
     val attempt: Int = 0,
-)
+) {
+    val trips: List<TripSummary>? get() = all?.active(today)
+}
 
-class TripsViewModel(trips: TripRepository, private val sync: SyncManager) : StateViewModel<TripsState>(TripsState()) {
+class TripsViewModel(
+    trips: TripRepository,
+    private val sync: SyncManager,
+    today: LocalDate = today(),
+) : StateViewModel<TripsState>(TripsState(today)) {
     init {
-        viewModelScope.launch { trips.observeTrips().collect { list -> update { it.copy(trips = list) } } }
+        viewModelScope.launch { trips.observeTrips().collect { list -> update { it.copy(all = list) } } }
         viewModelScope.launch {
             sync.state.collect { s -> update { it.copy(syncing = s.running, syncError = s.error?.toUiText()) } }
         }
     }
+
+    /** Экран снова виден: пока его не было, мог наступить новый день, и часть поездок закончилась. */
+    fun setToday(today: LocalDate) = update { it.copy(today = today) }
 
     fun refresh() {
         update { it.copy(refreshing = true, attempt = it.attempt + 1) }
@@ -87,32 +99,20 @@ internal fun TripsTab(
     model: TripsViewModel = viewModel { with(AppGraph.instance) { TripsViewModel(trips, sync) } },
 ) {
     val state by model.state.collectAsStateWithLifecycle()
+    TodayEffect(model, model::setToday)
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(Res.string.tab_trips)) },
+            RouteHeader(
+                title = stringResource(Res.string.tab_trips),
                 actions = {
-                    if (state.syncing) {
-                        CircularProgressIndicator(Modifier.padding(end = 16.dp).size(20.dp), strokeWidth = 2.dp)
-                    }
+                    if (state.syncing) RouteSpinner(Modifier.padding(end = 12.dp))
+                    // Главное действие вкладки видно всегда: и над списком, и когда поездок ещё нет.
+                    RouteButton(stringResource(Res.string.trips_new), onCreateTrip, icon = RouteIcons.Plus)
                 },
             )
         },
         contentWindowInsets = TabInsets,
     ) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
-        // Главное действие вкладки стоит на виду и над списком, и когда поездок ещё нет.
-        Button(
-            onClick = onCreateTrip,
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp).heightIn(min = 52.dp),
-        ) {
-            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-            Text(
-                stringResource(Res.string.trips_new),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(start = 8.dp),
-            )
-        }
         val list = state.trips
         if (list == null) {
             // Список ещё читается из базы устройства.
@@ -121,30 +121,36 @@ internal fun TripsTab(
                     stringResource(Res.string.trips_read_failed),
                     stringResource(Res.string.trips_read_failed_hint),
                 ),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                modifier = Modifier.padding(padding).padding(horizontal = ScreenPadding, vertical = 4.dp),
             ) { TripCardsSkeleton() }
-            return@Column
+            return@Scaffold
         }
         val syncError = state.syncError?.resolve()
-        PullToRefreshBox(
-            isRefreshing = state.refreshing,
+        val showSyncError = syncError != null && list.isNotEmpty()
+        val listState = rememberLazyListState()
+        // Список держится за первую видимую карточку, и плашка, появившись над ней, осталась бы за верхним краем.
+        // Кто уже прокрутил список, тому он не сдвигается. Эффект срабатывает до раскладки, без рывка.
+        DisposableEffect(showSyncError) {
+            val atTop = listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
+            if (showSyncError && atTop) listState.requestScrollToItem(0)
+            onDispose {}
+        }
+        RouteRefreshBox(
+            refreshing = state.refreshing,
             onRefresh = model::refresh,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().padding(padding),
         ) {
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(start = ScreenPadding, end = ScreenPadding, top = 4.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(CARD_GAP),
             ) {
-                // Над непустым списком ошибка синхронизации показывается строкой;
+                // Над непустым списком ошибка синхронизации показывается плашкой;
                 // при пустом о ней скажет экран проблемы ниже.
-                if (syncError != null && list.isNotEmpty()) {
+                if (syncError != null && showSyncError) {
                     item(key = "sync-error") {
-                        Text(
-                            stringResource(Res.string.trips_sync_failed, syncError),
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                        RouteBanner(stringResource(Res.string.trips_sync_failed, syncError), RouteIcons.Offline)
                     }
                 }
                 items(list, key = { it.trip.id }) { summary ->
@@ -159,11 +165,13 @@ internal fun TripsTab(
                                     stringResource(Res.string.trips_load_failed),
                                     syncError,
                                     stringResource(Res.string.action_retry) to model::refresh,
+                                    RouteIcons.Offline,
                                 )
                             } else {
                                 Problem(
                                     stringResource(Res.string.trips_empty),
                                     stringResource(Res.string.trips_empty_hint),
+                                    icon = RouteIcons.Trips,
                                 )
                             },
                             resetKey = state.attempt,
@@ -172,31 +180,31 @@ internal fun TripsTab(
                 }
             }
         }
-        }
     }
 }
 
+/** Просвет между карточками поездок в списке. */
+internal val CARD_GAP = 16.dp
+
 @Composable
-private fun TripCardsSkeleton() {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+internal fun TripCardsSkeleton() {
+    Column(verticalArrangement = Arrangement.spacedBy(CARD_GAP)) {
         repeat(3) { TripCardSkeleton() }
     }
 }
 
 @Composable
-private fun TripCard(summary: TripSummary, onClick: () -> Unit) {
+internal fun TripCard(summary: TripSummary, onClick: () -> Unit) {
     val trip = summary.trip
-    ContentCard(Modifier.fillMaxWidth().clip(CardShape).clickable(onClick = onClick)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(trip.title, style = MaterialTheme.typography.titleMedium)
-            Text(formatDateRange(trip.startDate, trip.endDate), style = MaterialTheme.typography.bodyMedium)
-            if (summary.itemsCount > 0) {
-                Text(
-                    placesCount(summary.itemsCount),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
+    val days = remember(trip) { tripDays(trip.startDate, trip.endDate) }
+    val cityByDay = remember(trip) { citiesByDay(trip.destinations.orEmpty(), days.size) }
+    TripSign(
+        title = trip.title,
+        details = listOfNotNull(
+            formatDateRange(trip.startDate, trip.endDate),
+            placesCount(summary.itemsCount).takeIf { summary.itemsCount > 0 },
+        ).joinToString(),
+        cities = cityDays(days, cityByDay),
+        onClick = onClick,
+    )
 }

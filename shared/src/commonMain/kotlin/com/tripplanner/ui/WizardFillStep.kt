@@ -1,17 +1,21 @@
 package com.tripplanner.ui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.tripplanner.model.Pace
 import com.tripplanner.model.TravelProfile
 import com.tripplanner.res.Res
+import com.tripplanner.res.action_retry
 import com.tripplanner.res.fill_auto
 import com.tripplanner.res.fill_auto_hint
 import com.tripplanner.res.fill_auto_no_city
@@ -27,6 +31,11 @@ import com.tripplanner.res.profile_car_hint
 import com.tripplanner.res.profile_foot_hint
 import com.tripplanner.res.travel_pace
 import com.tripplanner.res.travel_title
+import com.tripplanner.ui.kit.RouteIcons
+import com.tripplanner.ui.kit.RouteOption
+import com.tripplanner.ui.kit.RouteText
+import com.tripplanner.ui.kit.RouteTextButton
+import com.tripplanner.ui.kit.RouteTitle
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -34,33 +43,34 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun FillStep(state: TripWizardState, model: TripWizardViewModel) {
     WizardPage(state, stringResource(Res.string.fill_title), model) { modifier ->
-        WizardOptions(modifier) {
+        WizardOptions(modifier.selectableGroup()) {
             val problem = state.autoFillProblem
-            ChoiceCard(
-                icon = Icons.Default.Star,
-                title = stringResource(Res.string.fill_auto),
-                text = when (problem) {
-                    AutoFillProblem.NoCity -> stringResource(Res.string.fill_auto_no_city)
-                    AutoFillProblem.TooLong ->
-                        stringResource(Res.string.fill_auto_too_long, MAX_PLAN_DAYS, daysCount(state.length ?: 0))
-                    AutoFillProblem.Offline -> stringResource(Res.string.fill_auto_offline)
-                    null -> stringResource(Res.string.fill_auto_hint)
-                },
-                selected = state.fill == TripFill.Auto && problem == null,
-                onClick = { model.chooseFill(TripFill.Auto) },
-                enabled = problem == null,
-                extra = if (problem == AutoFillProblem.Offline) {
-                    { WizardRetryButton { model.retryAreas() } }
-                } else {
-                    null
-                },
-            )
-            ChoiceCard(
-                icon = HandIcon,
+            Column {
+                RouteOption(
+                    title = stringResource(Res.string.fill_auto),
+                    selected = state.fill == TripFill.Auto && problem == null,
+                    onClick = { model.chooseFill(TripFill.Auto) },
+                    hint = when (problem) {
+                        AutoFillProblem.NoCity -> stringResource(Res.string.fill_auto_no_city)
+                        AutoFillProblem.TooLong ->
+                            stringResource(Res.string.fill_auto_too_long, MAX_PLAN_DAYS, daysCount(state.length ?: 0))
+                        AutoFillProblem.Offline -> stringResource(Res.string.fill_auto_offline)
+                        null -> stringResource(Res.string.fill_auto_hint)
+                    },
+                    icon = RouteIcons.Spark,
+                    enabled = problem == null,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+                if (problem == AutoFillProblem.Offline) {
+                    RouteTextButton(stringResource(Res.string.action_retry), { model.retryAreas() })
+                }
+            }
+            RouteOption(
                 title = stringResource(Res.string.fill_manual),
-                text = stringResource(Res.string.fill_manual_hint),
                 selected = state.fill == TripFill.Manual,
                 onClick = { model.chooseFill(TripFill.Manual) },
+                hint = stringResource(Res.string.fill_manual_hint),
+                icon = RouteIcons.Hand,
             )
         }
     }
@@ -71,31 +81,35 @@ internal fun FillStep(state: TripWizardState, model: TripWizardViewModel) {
 internal fun TravelStep(state: TripWizardState, model: TripWizardViewModel) {
     WizardPage(state, stringResource(Res.string.travel_title), model) { modifier ->
         WizardOptions(modifier) {
-            for (profile in TravelProfile.entries) {
-                ChoiceCard(
-                    icon = when (profile) {
-                        TravelProfile.Foot -> WalkIcon
-                        TravelProfile.Car -> CarIcon
-                    },
-                    title = stringResource(profile.title),
-                    text = stringResource(profile.hint),
-                    selected = profile == state.profile,
-                    onClick = { model.setProfile(profile) },
-                )
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (profile in TravelProfile.entries) {
+                    RouteOption(
+                        title = stringResource(profile.title),
+                        selected = profile == state.profile,
+                        onClick = { model.setProfile(profile) },
+                        hint = stringResource(profile.hint),
+                        icon = when (profile) {
+                            TravelProfile.Foot -> RouteIcons.Walk
+                            TravelProfile.Car -> RouteIcons.Car
+                        },
+                    )
+                }
             }
-            Text(
+            RouteTitle(
                 stringResource(Res.string.travel_pace),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(top = 8.dp),
+                Modifier.padding(top = 12.dp, bottom = 4.dp).semantics { heading() },
+                RouteText.t3,
             )
-            for (pace in Pace.entries) {
-                ChoiceCard(
-                    icon = pace.icon,
-                    title = stringResource(pace.title),
-                    text = stringResource(pace.hint),
-                    selected = pace == state.pace,
-                    onClick = { model.setPace(pace) },
-                )
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (pace in Pace.entries) {
+                    RouteOption(
+                        title = stringResource(pace.title),
+                        selected = pace == state.pace,
+                        onClick = { model.setPace(pace) },
+                        hint = stringResource(pace.hint),
+                        icon = pace.icon,
+                    )
+                }
             }
         }
     }
@@ -109,9 +123,9 @@ private val TravelProfile.hint: StringResource
 
 private val Pace.icon: ImageVector
     get() = when (this) {
-        Pace.Relaxed -> CupIcon
-        Pace.Normal -> ClockIcon
-        Pace.Intense -> BoltIcon
+        Pace.Relaxed -> RouteIcons.PaceRelaxed
+        Pace.Normal -> RouteIcons.PaceNormal
+        Pace.Intense -> RouteIcons.PaceIntense
     }
 
 private val Pace.hint: StringResource

@@ -1,40 +1,24 @@
 package com.tripplanner.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExtendedFloatingActionButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -51,11 +35,11 @@ import com.tripplanner.res.action_save
 import com.tripplanner.res.category_code
 import com.tripplanner.res.category_code_hint
 import com.tripplanner.res.category_delete
+import com.tripplanner.res.category_details
 import com.tripplanner.res.category_edit
 import com.tripplanner.res.category_group
 import com.tripplanner.res.category_name
 import com.tripplanner.res.category_new
-import com.tripplanner.res.category_summary
 import com.tripplanner.res.category_visit
 import com.tripplanner.res.category_visit_hint
 import com.tripplanner.res.moderator_panel_categories
@@ -66,6 +50,19 @@ import com.tripplanner.ui.base.StateViewModel
 import com.tripplanner.ui.base.UiText
 import com.tripplanner.ui.base.ready
 import com.tripplanner.ui.base.toUiText
+import com.tripplanner.ui.kit.DialogAction
+import com.tripplanner.ui.kit.IconButtonKind
+import com.tripplanner.ui.kit.LARGE_TEXT
+import com.tripplanner.ui.kit.RouteButton
+import com.tripplanner.ui.kit.RouteChip
+import com.tripplanner.ui.kit.RouteDialog
+import com.tripplanner.ui.kit.RouteField
+import com.tripplanner.ui.kit.RouteHeader
+import com.tripplanner.ui.kit.RouteIconButton
+import com.tripplanner.ui.kit.RouteIcons
+import com.tripplanner.ui.kit.RouteRow
+import com.tripplanner.ui.kit.RouteSnackbarHost
+import com.tripplanner.ui.kit.RouteTextButton
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -84,16 +81,19 @@ fun CatalogManageScreen(
         title = stringResource(Res.string.moderator_panel_places),
         model = model,
         onOpenPlace = onEditPlace,
-        navigationIcon = { BackButton(onBack) },
         placeAction = null,
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                containerColor = MaterialTheme.colorScheme.tertiary,
-                contentColor = MaterialTheme.colorScheme.onTertiary,
-                onClick = { onEditPlace(null) },
-                icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                text = { Text(stringResource(Res.string.place_edit_new)) },
-            )
+        onBack = onBack,
+        actions = {
+            val label = stringResource(Res.string.place_edit_new)
+            // На узком экране и с крупным шрифтом подпись не оставила бы места заголовку.
+            val narrow = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } < 380.dp
+            // У шапки поля под значок без подложки, а край заливки должен встать вровень с поиском.
+            val edge = Modifier.padding(end = 12.dp)
+            if (narrow || LocalDensity.current.fontScale >= LARGE_TEXT) {
+                RouteIconButton(RouteIcons.Plus, label, { onEditPlace(null) }, edge, IconButtonKind.Main)
+            } else {
+                RouteButton(label, { onEditPlace(null) }, edge, icon = RouteIcons.Plus)
+            }
         },
     )
 }
@@ -162,17 +162,19 @@ fun CategoriesScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(Res.string.moderator_panel_categories)) },
-                navigationIcon = { BackButton(onBack) },
+            RouteHeader(
+                title = stringResource(Res.string.moderator_panel_categories),
+                onBack = onBack,
                 actions = {
-                    IconButton(onClick = { dialog = CategoryDialog.New }) {
-                        Icon(Icons.Default.Add, contentDescription = stringResource(Res.string.category_new))
-                    }
+                    RouteIconButton(
+                        RouteIcons.Plus,
+                        stringResource(Res.string.category_new),
+                        { dialog = CategoryDialog.New },
+                    )
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { RouteSnackbarHost(snackbar) },
     ) { padding ->
         val categories = state.categories.value
         if (categories.isNullOrEmpty()) {
@@ -185,20 +187,17 @@ fun CategoriesScreen(
         }
         LazyColumn(Modifier.fillMaxSize().padding(padding)) {
             items(categories, key = { it.id }) { category ->
-                ListItem(
-                    headlineContent = { Text(category.name) },
-                    supportingContent = {
-                        Text(
-                            stringResource(
-                                Res.string.category_summary,
-                                stringResource(category.knownGroup.title),
-                                formatDuration(category.defaultVisitMin),
-                            ),
-                        )
-                    },
-                    modifier = Modifier.clickable { dialog = CategoryDialog.Edit(category) },
+                RouteRow(
+                    title = category.name,
+                    onClick = { dialog = CategoryDialog.Edit(category) },
+                    subtitle = stringResource(
+                        Res.string.category_details,
+                        stringResource(category.knownGroup.title),
+                        formatDuration(category.defaultVisitMin),
+                    ),
+                    icon = category.icon,
+                    tile = true,
                 )
-                HorizontalDivider()
             }
         }
     }
@@ -243,70 +242,42 @@ private fun CategoryEditDialog(
     val visitMin = minutes.toIntOrNull()?.takeIf { it in CATEGORY_VISIT_MINUTES }
     val valid = name.isNotBlank() && visitMin != null && (category != null || SLUG_PATTERN.matches(slug.trim()))
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(if (category == null) Res.string.category_new else Res.string.category_edit)) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+    RouteDialog(
+        title = stringResource(if (category == null) Res.string.category_new else Res.string.category_edit),
+        onDismiss = onDismiss,
+        confirm = DialogAction(stringResource(Res.string.action_save), enabled = valid) {
+            visitMin?.let { onSave(slug, name, it, group) }
+        },
+        dismiss = DialogAction(stringResource(Res.string.action_cancel), onClick = onDismiss),
+    ) {
+        RouteField(value = name, onValueChange = { name = it }, label = stringResource(Res.string.category_name))
+        // Код задаётся один раз: по нему категорию помнят места и интересы пользователей.
+        if (category == null) {
+            RouteField(
+                value = slug,
+                onValueChange = { slug = it },
+                label = stringResource(Res.string.category_code),
+                hint = stringResource(Res.string.category_code_hint),
+            )
+        }
+        RouteField(
+            value = minutes,
+            onValueChange = { minutes = it.filter(Char::isDigit).take(4) },
+            label = stringResource(Res.string.category_visit),
+            hint = stringResource(Res.string.category_visit_hint),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+        )
+        // От группы зависит, в какой части списка интересов пользователь увидит категорию.
+        Section(stringResource(Res.string.category_group)) {
+            FlowRow(
+                modifier = Modifier.selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(stringResource(Res.string.category_name)) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                // Код задаётся один раз: по нему категорию помнят места и интересы пользователей.
-                if (category == null) {
-                    OutlinedTextField(
-                        value = slug,
-                        onValueChange = { slug = it },
-                        label = { Text(stringResource(Res.string.category_code)) },
-                        supportingText = { Text(stringResource(Res.string.category_code_hint)) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                OutlinedTextField(
-                    value = minutes,
-                    onValueChange = { minutes = it.filter(Char::isDigit).take(4) },
-                    label = { Text(stringResource(Res.string.category_visit)) },
-                    supportingText = { Text(stringResource(Res.string.category_visit_hint)) },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                // От группы зависит, в какой части списка интересов пользователь увидит категорию.
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        stringResource(Res.string.category_group),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for (option in CategoryGroup.entries) {
-                            FilterChip(
-                                selected = option == group,
-                                onClick = { group = option },
-                                label = { Text(stringResource(option.title)) },
-                            )
-                        }
-                    }
-                }
-                if (onDelete != null) {
-                    TextButton(onClick = onDelete) {
-                        Text(stringResource(Res.string.category_delete), color = MaterialTheme.colorScheme.error)
-                    }
+                for (option in CategoryGroup.entries) {
+                    RouteChip(stringResource(option.title), option == group, { group = option }, role = Role.RadioButton)
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { visitMin?.let { onSave(slug, name, it, group) } }, enabled = valid) {
-                Text(stringResource(Res.string.action_save))
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.action_cancel)) } },
-    )
+        }
+        if (onDelete != null) RouteTextButton(stringResource(Res.string.category_delete), onDelete, danger = true)
+    }
 }

@@ -2,27 +2,22 @@ package com.tripplanner.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -57,6 +52,16 @@ import com.tripplanner.ui.base.StateViewModel
 import com.tripplanner.ui.base.UiText
 import com.tripplanner.ui.base.resolve
 import com.tripplanner.ui.base.toUiText
+import com.tripplanner.ui.kit.DialogAction
+import com.tripplanner.ui.kit.FieldError
+import com.tripplanner.ui.kit.RouteButton
+import com.tripplanner.ui.kit.RouteDialog
+import com.tripplanner.ui.kit.RouteField
+import com.tripplanner.ui.kit.RouteHeader
+import com.tripplanner.ui.kit.RouteText
+import com.tripplanner.ui.kit.RouteTextButton
+import com.tripplanner.ui.kit.ScreenPadding
+import com.tripplanner.ui.kit.withHardSpaces
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -151,92 +156,84 @@ fun AuthScreen(
     }
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(stringResource(if (state.registering) Res.string.auth_title_register else Res.string.auth_login))
-                },
-                navigationIcon = { BackButton(onBack) },
+            RouteHeader(
+                stringResource(if (state.registering) Res.string.auth_title_register else Res.string.auth_login),
+                onBack = onBack,
             )
         },
     ) { padding ->
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(padding)
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            stringResource(
-                if (state.registering) Res.string.auth_subtitle_register else Res.string.auth_subtitle_login,
-            ),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (state.adoptsGuestData) Hint(stringResource(Res.string.auth_adopts_guest_data))
-
-        if (state.registering) {
-            OutlinedTextField(
-                value = state.displayName,
-                onValueChange = { model.edit { copy(displayName = it) } },
-                label = { Text(stringResource(Res.string.auth_name)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        OutlinedTextField(
-            value = state.email,
-            onValueChange = { model.edit { copy(email = it) } },
-            label = { Text(stringResource(Res.string.auth_email)) },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = state.password,
-            onValueChange = { model.edit { copy(password = it) } },
-            label = { Text(stringResource(Res.string.auth_password)) },
-            supportingText = if (state.registering) {
-                { Text(stringResource(Res.string.auth_password_hint, AuthState.MIN_PASSWORD)) }
-            } else {
-                null
-            },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-            modifier = Modifier.fillMaxWidth(),
-        )
-
-        state.error?.let { Text(it.resolve(), color = MaterialTheme.colorScheme.error) }
-
-        Button(onClick = { model.submit() }, enabled = state.canSubmit, modifier = Modifier.fillMaxWidth()) {
-            if (state.loading) {
-                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            } else {
-                Text(stringResource(if (state.registering) Res.string.auth_register else Res.string.auth_login))
-            }
-        }
-        TextButton(
-            onClick = { model.edit { copy(registering = !registering) } },
-            modifier = Modifier.fillMaxWidth(),
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .consumeWindowInsets(padding)
+                .imePadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = ScreenPadding, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 stringResource(
+                    if (state.registering) Res.string.auth_subtitle_register else Res.string.auth_subtitle_login,
+                ).withHardSpaces(),
+                style = RouteText.t4,
+            )
+            if (state.adoptsGuestData) Hint(stringResource(Res.string.auth_adopts_guest_data))
+
+            if (state.registering) {
+                RouteField(
+                    value = state.displayName,
+                    onValueChange = { model.edit { copy(displayName = it) } },
+                    label = stringResource(Res.string.auth_name),
+                    contentType = ContentType.PersonFullName,
+                )
+            }
+            RouteField(
+                value = state.email,
+                onValueChange = { model.edit { copy(email = it) } },
+                label = stringResource(Res.string.auth_email),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                contentType = ContentType.EmailAddress,
+            )
+            RouteField(
+                value = state.password,
+                onValueChange = { model.edit { copy(password = it) } },
+                label = stringResource(Res.string.auth_password),
+                hint = if (state.registering) {
+                    stringResource(Res.string.auth_password_hint, AuthState.MIN_PASSWORD)
+                } else {
+                    null
+                },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                contentType = if (state.registering) ContentType.NewPassword else ContentType.Password,
+            )
+
+            // Не под одним полем: причиной бывает и сеть, а не только почта с паролем.
+            state.error?.let { FieldError(it.resolve()) }
+
+            RouteButton(
+                text = stringResource(if (state.registering) Res.string.auth_register else Res.string.auth_login),
+                onClick = { model.submit() },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                enabled = state.canSubmit || state.loading,
+                busy = state.loading,
+            )
+            RouteTextButton(
+                text = stringResource(
                     if (state.registering) Res.string.auth_have_account else Res.string.auth_create_account,
                 ),
+                onClick = { model.edit { copy(registering = !registering) } },
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+            RouteTextButton(
+                // Виден сервер, на который пойдёт вход: после смены окружения это важно.
+                text = stringResource(Res.string.auth_server, serverTitle(state.serverUrl)),
+                onClick = { model.edit { copy(serverDraft = serverUrl) } },
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+                enabled = !state.loading,
             )
         }
-        TextButton(
-            onClick = { model.edit { copy(serverDraft = serverUrl) } },
-            enabled = !state.loading,
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            // Виден сервер, на который пойдёт вход: после смены окружения это важно.
-            Text(stringResource(Res.string.auth_server, serverTitle(state.serverUrl)))
-        }
-    }
     }
 
     if (state.confirmingDiscard) {
@@ -250,36 +247,26 @@ fun AuthScreen(
     }
 
     state.serverDraft?.let { draft ->
-        AlertDialog(
-            onDismissRequest = { model.edit { copy(serverDraft = null) } },
-            title = { Text(stringResource(Res.string.auth_server_address)) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    OutlinedTextField(
-                        value = draft,
-                        onValueChange = { model.edit { copy(serverDraft = it) } },
-                        label = { Text(stringResource(Res.string.auth_server_address)) },
-                        supportingText = { Text(stringResource(Res.string.auth_server_hint)) },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Hint(stringResource(Res.string.auth_server_warning))
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = model::saveServer, enabled = state.canSaveServer) {
-                    Text(stringResource(Res.string.action_save))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { model.edit { copy(serverDraft = null) } }) {
-                    Text(stringResource(Res.string.action_cancel))
-                }
-            },
-        )
+        val close = { model.edit { copy(serverDraft = null) } }
+        RouteDialog(
+            title = stringResource(Res.string.auth_server_address),
+            onDismiss = close,
+            confirm = DialogAction(
+                text = stringResource(Res.string.action_save),
+                enabled = state.canSaveServer || state.loading,
+                busy = state.loading,
+                onClick = model::saveServer,
+            ),
+            dismiss = DialogAction(stringResource(Res.string.action_cancel), onClick = close),
+        ) {
+            RouteField(
+                value = draft,
+                onValueChange = { model.edit { copy(serverDraft = it) } },
+                label = stringResource(Res.string.auth_server_address),
+                hint = stringResource(Res.string.auth_server_hint),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            )
+            Hint(stringResource(Res.string.auth_server_warning))
+        }
     }
 }

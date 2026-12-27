@@ -1,0 +1,11 @@
+<resources>
+    <!-- Подписи общих компонентов (ui/kit), большей частью для экранного диктора. -->
+    <string name="kit_first_day">Первый день</string>
+    <string name="kit_last_day">Последний день</string>
+    <string name="kit_hour">Часы</string>
+    <string name="kit_hour_less">Убавить час</string>
+    <string name="kit_hour_more">Прибавить час</string>
+    <string name="kit_minute">Минуты</string>
+    <string name="kit_minute_less">Убавить %1$d минут</string>
+    <string name="kit_minute_more">Прибавить %1$d минут</string>
+</resources>

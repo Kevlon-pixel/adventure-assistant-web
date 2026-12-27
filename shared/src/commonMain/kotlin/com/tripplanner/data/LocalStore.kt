@@ -87,6 +87,7 @@ class LocalStore(driver: SqlDriver, private val io: CoroutineDispatcher = Dispat
                     updatedAt = row.updated_at,
                     destinations = row.destinations?.let(::decodeDestinations),
                     travelProfile = row.travel_profile?.let(::travelProfile),
+                    archived = row.archived?.toBoolean(),
                 ),
                 itemsCount = row.items_count.toInt(),
             )
@@ -105,6 +106,7 @@ class LocalStore(driver: SqlDriver, private val io: CoroutineDispatcher = Dispat
             trip.coverUrl, trip.updatedAt, trip.deletedAt, dirty.toLong(),
             trip.destinations?.let { AppJson.encodeToString(destinationsSerializer, it) },
             trip.travelProfile?.code,
+            trip.archived?.toLong(),
         )
     }
 
@@ -116,6 +118,11 @@ class LocalStore(driver: SqlDriver, private val io: CoroutineDispatcher = Dispat
     /** Записывает способ передвижения, если он в поездке не выбран. Остальное, включая пометку, не меняется. */
     fun setUnknownTravelProfile(tripId: String, profile: TravelProfile) {
         queries.setUnknownTravelProfile(profile.code, tripId)
+    }
+
+    /** Записывает, в архиве ли поездка, если приложение этого ещё не знает. Остальное, включая пометку, не меняется. */
+    fun setUnknownArchived(tripId: String, archived: Boolean) {
+        queries.setUnknownArchived(archived.toLong(), tripId)
     }
 
     /** Стирает поездку вместе с её пунктами и заметками. */
@@ -301,7 +308,7 @@ class LocalStore(driver: SqlDriver, private val io: CoroutineDispatcher = Dispat
     }
 
     private companion object {
-        /** Ставит миграция базы 1.sqm, стирает [reviewDone] или выход из аккаунта. */
+        /** Ставят миграции базы 1.sqm и 2.sqm, стирает [reviewDone] или выход из аккаунта. */
         const val KEY_REVIEW = "refetch_trips"
         const val KEY_OUTDATED = "unsent_before_upgrade"
     }
@@ -345,6 +352,7 @@ private fun TripRow.toModel() = Trip(
     deletedAt = deleted_at,
     destinations = destinations?.let(::decodeDestinations),
     travelProfile = travel_profile?.let(::travelProfile),
+    archived = archived?.toBoolean(),
 )
 
 private fun Trip_item.toModel() = TripItem(
@@ -374,3 +382,5 @@ private fun Trip_note.toModel() = TripNote(
 )
 
 private fun Boolean.toLong(): Long = if (this) 1 else 0
+
+private fun Long.toBoolean(): Boolean = this != 0L

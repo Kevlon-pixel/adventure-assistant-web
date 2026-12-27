@@ -1,23 +1,12 @@
 package com.tripplanner.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,6 +16,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.dp
 import com.tripplanner.data.MapStyle
 import com.tripplanner.map.ExternalMap
@@ -43,6 +34,13 @@ import com.tripplanner.res.map_style_bright
 import com.tripplanner.res.map_style_dark
 import com.tripplanner.res.map_style_light
 import com.tripplanner.res.map_style_standard
+import com.tripplanner.ui.kit.DialogAction
+import com.tripplanner.ui.kit.RouteChip
+import com.tripplanner.ui.kit.RouteDialog
+import com.tripplanner.ui.kit.RouteRow
+import com.tripplanner.ui.kit.RouteShapes
+import com.tripplanner.ui.kit.RouteSheet
+import com.tripplanner.ui.kit.RouteTextButton
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -82,48 +80,28 @@ internal fun MapStyleDialog(
     onDelete: (() -> Unit)? = null,
 ) {
     var selected by rememberSaveable { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (preview.isNotEmpty()) {
-                    Box(Modifier.fillMaxWidth().height(PREVIEW_HEIGHT).clip(RoundedCornerShape(12.dp))) {
-                        PlannerMap(markers = preview, style = selected, compact = true, modifier = Modifier.fillMaxSize())
-                        // Карта забирала бы движения пальца себе, и на низком экране окно было бы
-                        // не прокрутить до вариантов. Образец только показывает вид.
-                        Box(Modifier.matchParentSize().pointerInput(Unit) {})
-                    }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (style in MapStyle.entries) {
-                        FilterChip(
-                            selected = style == selected,
-                            onClick = { selected = style },
-                            label = { Text(stringResource(style.title)) },
-                        )
-                    }
-                }
-                hint?.let { Hint(it) }
+    RouteDialog(
+        title = title,
+        onDismiss = onDismiss,
+        confirm = DialogAction(confirmLabel, enabled = canConfirm(selected)) { onConfirm(selected) },
+        dismiss = DialogAction(stringResource(Res.string.action_cancel), onClick = onDismiss),
+    ) {
+        if (preview.isNotEmpty()) {
+            Box(Modifier.fillMaxWidth().height(PREVIEW_HEIGHT).clip(RouteShapes.Control)) {
+                PlannerMap(markers = preview, style = selected, compact = true, modifier = Modifier.fillMaxSize())
+                // Карта забирала бы движения пальца себе, и на низком экране окно было бы
+                // не прокрутить до вариантов. Образец только показывает вид.
+                Box(Modifier.matchParentSize().pointerInput(Unit) {})
             }
-        },
-        confirmButton = {
-            TextButton(onClick = { onConfirm(selected) }, enabled = canConfirm(selected)) { Text(confirmLabel) }
-        },
-        dismissButton = {
-            Row {
-                if (onDelete != null) {
-                    TextButton(onClick = onDelete) {
-                        Text(stringResource(Res.string.action_delete), color = MaterialTheme.colorScheme.error)
-                    }
-                }
-                TextButton(onClick = onDismiss) { Text(stringResource(Res.string.action_cancel)) }
+        }
+        FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (style in MapStyle.entries) {
+                RouteChip(stringResource(style.title), style == selected, { selected = style }, role = Role.RadioButton)
             }
-        },
-    )
+        }
+        hint?.let { Hint(it) }
+        onDelete?.let { RouteTextButton(stringResource(Res.string.action_delete), it, danger = true) }
+    }
 }
 
 private val PREVIEW_HEIGHT = 200.dp
@@ -135,25 +113,17 @@ private val PREVIEW_HEIGHT = 200.dp
 @Composable
 internal fun ExternalMapsDialog(point: GeoPoint, onDismiss: () -> Unit) {
     val uriHandler = LocalUriHandler.current
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(Res.string.map_open_in)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                for (map in ExternalMap.entries) {
-                    ListItem(
-                        headlineContent = { Text(stringResource(map.title)) },
-                        colors = dialogListItemColors(),
-                        modifier = Modifier.clickable {
-                            onDismiss()
-                            // Открыть ссылку нечем — редкость: на устройстве нет даже браузера.
-                            runCatching { uriHandler.openUri(map.pointUrl(point)) }
-                        },
-                    )
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.action_cancel)) } },
-    )
+    RouteSheet(title = stringResource(Res.string.map_open_in), onDismiss = onDismiss) {
+        for (map in ExternalMap.entries) {
+            RouteRow(
+                title = stringResource(map.title),
+                onClick = {
+                    onDismiss()
+                    // Открыть ссылку нечем — редкость: на устройстве нет даже браузера.
+                    runCatching { uriHandler.openUri(map.pointUrl(point)) }
+                },
+                divider = map != ExternalMap.entries.last(),
+            )
+        }
+    }
 }

@@ -210,9 +210,9 @@ class SyncManager(
 
     /**
      * После обновления с прежней версии один раз сверяется с тем, что лежит на сервере. Прежняя
-     * версия двигала курсор, не понимая городов и способа передвижения, и снимала пометку с отклонённых правок.
+     * версия двигала курсор, не понимая городов, способа передвижения или архива, и снимала пометку с отклонённых правок.
      *
-     * Из ответа берётся только неизвестное устройству: города и способ. Остальное не применяется: строка, которая
+     * Из ответа берётся только неизвестное устройству: города, способ и архив. Остальное не применяется: строка, которая
      * считается отправленной, может хранить отклонённую правку, и сервер о ней не знает.
      *
      * @return такие строки: на сервере их нет либо там лежит другая версия
@@ -226,6 +226,7 @@ class SyncManager(
             for (trip in server.trips) {
                 trip.destinations?.let { store.setUnknownDestinations(trip.id, it) }
                 trip.travelProfile?.let { store.setUnknownTravelProfile(trip.id, it) }
+                trip.archived?.let { store.setUnknownArchived(trip.id, it) }
             }
             val rows = store.cleanRows()
             Unconfirmed(
@@ -417,11 +418,12 @@ class SyncManager(
                     released += store.notes(trip.id).flatMap { it.photos }.filter(::isLocalPhoto)
                     store.eraseTrip(trip.id)
                 } else {
-                    // Старый сервер о городах и способе передвижения не знает и в ответе их не передаёт.
+                    // Старый сервер о городах, способе передвижения и архиве не знает и в ответе их не передаёт.
                     val known = store.trip(trip.id)
                     val received = trip.copy(
                         destinations = trip.destinations ?: known?.destinations,
                         travelProfile = if (response.knowsTravelProfile) trip.travelProfile else known?.travelProfile,
+                        archived = trip.archived ?: known?.archived,
                     )
                     store.upsert(received, dirty = false)
                 }

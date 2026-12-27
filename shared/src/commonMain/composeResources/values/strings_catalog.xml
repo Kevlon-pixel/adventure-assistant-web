@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Каталог и выбор места: города и интересы -->
+    <string name="catalog_all_cities">Все</string>
+    <string name="catalog_by_interests">По моим интересам</string>
+    <string name="catalog_by_interests_hint">Показаны места по вашим интересам. Отмеченные здесь категории добавятся к ним.</string>
+    <string name="catalog_city_empty">В этом городе мест пока не нашлось</string>
+    <string name="catalog_city_loading">%1$s: собираем места</string>
+    <string name="catalog_city_loading_hint">Список обновится сам</string>
+    <string name="catalog_city_failed">%1$s: места не загрузились</string>
+    <string name="catalog_city_failed_partly">%1$s: загрузились не все места</string>
+    <string name="catalog_saved_only">Нет связи. Показаны места, сохранённые на устройстве</string>
+    <string name="catalog_pick_for_day">Добавить место, день %1$d</string>
+    <string name="catalog_search_hint_short">Название</string>
+    <string name="catalog_filter_count">Фильтр по категориям, выбрано: %1$d</string>
+</resources>

@@ -1,23 +1,15 @@
 package com.tripplanner.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -36,7 +29,6 @@ import com.tripplanner.model.Category
 import com.tripplanner.model.GeoPoint
 import com.tripplanner.model.Place
 import com.tripplanner.res.Res
-import com.tripplanner.res.catalog_filter
 import com.tripplanner.res.map_failed
 import com.tripplanner.res.map_places_failed
 import com.tripplanner.res.map_showing_part
@@ -48,9 +40,18 @@ import com.tripplanner.ui.base.UiText
 import com.tripplanner.ui.base.ready
 import com.tripplanner.ui.base.toUiText
 import com.tripplanner.ui.base.uiText
+import com.tripplanner.ui.kit.LocalRouteColors
+import com.tripplanner.ui.kit.RouteHeader
+import com.tripplanner.ui.kit.RouteShapes
+import com.tripplanner.ui.kit.RouteSnackbarHost
+import com.tripplanner.ui.kit.RouteText
+import com.tripplanner.ui.kit.cityColors
+import com.tripplanner.ui.kit.withHardSpaces
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -59,6 +60,8 @@ data class MapCamera(val center: GeoPoint, val zoom: Double)
 
 /**
  * @property camera где открыть карту; пока не известно — карта не показывается
+ * @property interests интересы пользователя; пусто — отбирать по ним нечего
+ * @property byInterests отмечено «По моим интересам»
  * @property places места на видимом участке, от самых известных
  * @property total сколько мест на участке всего: карта показывает не больше [MapViewModel.LIMIT]
  */
@@ -66,19 +69,27 @@ data class MapState(
     val camera: Load<MapCamera> = Load(),
     val categories: List<Category>? = null,
     val selected: Set<String> = emptySet(),
+    val interests: Set<String> = emptySet(),
+    val byInterests: Boolean = false,
     val places: List<Place> = emptyList(),
     val total: Int = 0,
     val message: UiText? = null,
 ) {
     /** Часть мест на участке не поместилась: стоит приблизить карту. */
     val partial: Boolean get() = total > places.size
+
+    /** Категории, которые уходят в запрос. */
+    val activeCategories: Set<String> get() = if (byInterests) selected + interests else selected
 }
 
 /**
  * Карта каталога: показывает места на том участке, на который смотрит пользователь.
  * Сдвинул или приблизил карту — места подгружаются для нового участка.
  */
-class MapViewModel(private val catalog: CatalogRepository) : StateViewModel<MapState>(MapState()) {
+class MapViewModel(
+    private val catalog: CatalogRepository,
+    interests: Flow<List<String>> = flowOf(emptyList()),
+) : StateViewModel<MapState>(MapState()) {
     private var area: MapArea? = null
     private var loading: Job? = null
 
@@ -87,6 +98,7 @@ class MapViewModel(private val catalog: CatalogRepository) : StateViewModel<MapS
 
     init {
         load()
+        viewModelScope.launch { interests.collect { list -> filter { it.copy(interests = list.toSet()) } } }
         // Каталог правили либо приложение перешло на другой сервер — показанное устарело.
         viewModelScope.launch {
             catalog.version.drop(1).collect {
@@ -125,14 +137,22 @@ class MapViewModel(private val catalog: CatalogRepository) : StateViewModel<MapS
     }
 
     fun toggleCategory(slug: String) {
-        update { it.copy(selected = if (slug in it.selected) it.selected - slug else it.selected + slug) }
-        reload(debounce = false)
+        filter { it.copy(selected = if (slug in it.selected) it.selected - slug else it.selected + slug) }
     }
 
     fun clearCategories() {
-        if (current.selected.isEmpty()) return
-        update { it.copy(selected = emptySet()) }
-        reload(debounce = false)
+        filter { it.copy(selected = emptySet()) }
+    }
+
+    fun toggleInterests() {
+        filter { it.copy(byInterests = !it.byInterests) }
+    }
+
+    /** Меняет отбор; места перечитываются, только если изменились категории запроса. */
+    private fun filter(change: (MapState) -> MapState) {
+        val before = current.activeCategories
+        update(change)
+        if (current.activeCategories != before) reload(debounce = false)
     }
 
     fun messageShown() = update { it.copy(message = null) }
@@ -146,7 +166,7 @@ class MapViewModel(private val catalog: CatalogRepository) : StateViewModel<MapS
         }) {
             // Карту двигают рывками — запрос уходит, когда она постояла на месте.
             if (debounce) delay(MOVE_DEBOUNCE_MS)
-            val page = catalog.searchArea(visible, current.selected, LIMIT)
+            val page = catalog.searchArea(visible, current.activeCategories, LIMIT)
             failing = false
             update { it.copy(places = page.items, total = page.total) }
         }
@@ -165,7 +185,7 @@ class MapViewModel(private val catalog: CatalogRepository) : StateViewModel<MapS
 @Composable
 internal fun MapTab(
     onOpenPlace: (String) -> Unit,
-    model: MapViewModel = viewModel { MapViewModel(AppGraph.instance.catalog) },
+    model: MapViewModel = viewModel { with(AppGraph.instance) { MapViewModel(catalog, auth.interests) } },
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -175,24 +195,14 @@ internal fun MapTab(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(Res.string.tab_map)) },
-                actions = {
-                    // Без справочника категорий фильтровать не по чему — кнопки нет.
-                    if (!categories.isNullOrEmpty()) {
-                        BadgedBox(
-                            badge = { if (state.selected.isNotEmpty()) Badge { Text("${state.selected.size}") } },
-                            modifier = Modifier.padding(end = 12.dp),
-                        ) {
-                            FilledTonalIconButton(onClick = { filtering = true }) {
-                                Icon(FilterIcon, contentDescription = stringResource(Res.string.catalog_filter))
-                            }
-                        }
-                    }
-                },
+            // Участок карты не принадлежит одному городу, поэтому шапка — «все города».
+            RouteHeader(
+                title = stringResource(Res.string.tab_map),
+                sign = cityColors(null),
+                actions = { CategoryFilterButton(categories, state.selected, onSign = true) { filtering = true } },
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { RouteSnackbarHost(snackbar) },
         contentWindowInsets = TabInsets,
     ) { padding ->
         val camera = state.camera.value
@@ -201,12 +211,19 @@ internal fun MapTab(
                 problem = state.camera.problem(Res.string.map_slow, Res.string.map_failed, model::load),
                 modifier = Modifier.padding(padding),
                 resetKey = state.camera.attempt,
-            ) { Bone(Modifier.fillMaxSize().padding(16.dp), CardShape) }
+            ) { Bone(Modifier.fillMaxSize(), RectangleShape) }
             return@Scaffold
         }
         Column(Modifier.fillMaxSize().padding(padding)) {
-            SelectedCategories(categories.orEmpty(), state.selected, model::toggleCategory, model::clearCategories)
-            if (state.selected.isNotEmpty()) Spacer(Modifier.height(8.dp))
+            CategoryFilterRow(
+                categories = categories.orEmpty(),
+                selected = state.selected,
+                onToggle = model::toggleCategory,
+                onClear = model::clearCategories,
+                byInterests = state.byInterests.takeIf { state.interests.isNotEmpty() },
+                onToggleInterests = model::toggleInterests,
+                modifier = Modifier.padding(vertical = 4.dp),
+            )
             Box(Modifier.fillMaxSize()) {
                 // Положение карты запоминается один раз: дальше ею управляет пользователь,
                 // а модель лишь узнаёт, куда он смотрит.
@@ -219,18 +236,15 @@ internal fun MapTab(
                     onMarkerClick = onOpenPlace,
                 )
                 if (state.partial) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        shadowElevation = 2.dp,
-                        modifier = Modifier.align(Alignment.TopCenter).padding(horizontal = 16.dp, vertical = 8.dp),
-                    ) {
-                        Text(
-                            stringResource(Res.string.map_showing_part, state.places.size, state.total),
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        )
-                    }
+                    Text(
+                        stringResource(Res.string.map_showing_part, state.places.size, state.total).withHardSpaces(),
+                        style = RouteText.t5Bold,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .background(LocalRouteColors.current.bg, RouteShapes.Control)
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
                 }
             }
         }
@@ -240,6 +254,7 @@ internal fun MapTab(
         CategoryFilterSheet(
             categories = categories.orEmpty(),
             selected = state.selected,
+            byInterests = state.byInterests && state.interests.isNotEmpty(),
             onToggle = model::toggleCategory,
             onClear = model::clearCategories,
             onDismiss = { filtering = false },

@@ -12,13 +12,19 @@ import com.tripplanner.res.Res
 import com.tripplanner.res.area_error_limit
 import com.tripplanner.res.error_too_many_attempts
 import com.tripplanner.res.plan_error_busy
+import com.tripplanner.res.travel_by_car
+import com.tripplanner.res.travel_by_foot
 import com.tripplanner.ui.AreaWatcher
 import com.tripplanner.ui.AutoFillProblem
+import com.tripplanner.ui.DayLoad
+import com.tripplanner.ui.NextScreen
 import com.tripplanner.ui.StartMode
 import com.tripplanner.ui.TripFill
 import com.tripplanner.ui.TripWizardViewModel
+import com.tripplanner.ui.WhereStage
 import com.tripplanner.ui.WizardStep
 import com.tripplanner.ui.base.uiText
+import com.tripplanner.ui.byWhat
 import com.tripplanner.ui.suggestedTitle
 import io.ktor.http.HttpStatusCode
 import java.util.concurrent.atomic.AtomicInteger
@@ -79,7 +85,7 @@ class TripWizardPlanTest : ScreenModelTest() {
         }
 
     private fun Env.wizard(interests: List<String> = emptyList(), saved: SavedStateHandle = SavedStateHandle()) =
-        TripWizardViewModel(destinations, areas, catalog, trips, interests, saved).tracked()
+        TripWizardViewModel(destinations, areas, catalog, trips, interests, saved) { LocalDate(2027, 1, 1) }.tracked()
 
     private fun city(id: Int, name: String) =
         Destination(id, name, "Область", "RU", "Россия", lat = 50.0 + id, lon = 20.0, population = null, radiusKm = 5.0)
@@ -99,14 +105,73 @@ class TripWizardPlanTest : ScreenModelTest() {
         assertEquals(WizardStep.Start, state.value.step)
     }
 
-    private fun TripWizardViewModel.toPlan() {
-        repeat(state.value.cities.size) { next() }
+    /** Отвечает на «Откуда начинаем?» об очередном городе: «Пока не знаю», если точка ещё не выбрана. */
+    private fun TripWizardViewModel.pickStartIfNone() {
+        if (state.value.asked!!.key !in state.value.starts) startUndecided()
+        next()
+    }
+
+    private suspend fun TripWizardViewModel.toPlan() {
+        repeat(state.value.cities.size) { pickStartIfNone() }
+        // Пришедшие позже категории просят план ещё раз, и отказ, которого ждёт тест, мог бы промелькнуть.
+        await { it.categories.value != null }
         chooseFill(TripFill.Auto)
         repeat(3) { next() }
         assertEquals(WizardStep.Plan, state.value.step)
     }
 
     private fun Env.count(call: String) = calls.count { it.first == call }
+
+    // --- Подпись главной кнопки ---
+
+    @Test
+    fun buttonNamesScreenItOpens() = runTest(dispatcher) {
+        val model = env().wizard()
+        fun screen() = model.state.value.nextScreen
+        for (id in 1..2) {
+            model.pick(city(id, "Город $id"))
+            model.addPicked()
+        }
+        assertEquals(NextScreen.Step(WizardStep.When), screen())
+        model.next()
+        model.setDates(LocalDate(2027, 5, 1), LocalDate(2027, 5, 2))
+        assertEquals(NextScreen.CityDays, screen())
+        model.next()
+        assertFalse(model.state.value.showsCalendar)
+        assertEquals(NextScreen.Step(WizardStep.Start), screen())
+        model.next()
+        assertEquals(NextScreen.CityStart(city(2, "Город 2")), screen())
+        model.startUndecided()
+        model.next()
+        assertEquals("Город 2", model.state.value.asked?.name)
+        assertEquals(NextScreen.Step(WizardStep.Fill), screen())
+        model.startUndecided()
+        model.next()
+        // Путь зависит от ответа, поэтому без него кнопка ничего не обещает.
+        assertNull(screen())
+        model.chooseFill(TripFill.Manual)
+        assertEquals(NextScreen.Step(WizardStep.Name), screen())
+        model.chooseFill(TripFill.Auto)
+        for (step in listOf(WizardStep.Interests, WizardStep.Travel, WizardStep.Plan, WizardStep.Name)) {
+            assertEquals(NextScreen.Step(step), screen())
+            if (step == WizardStep.Name) model.await { it.plan != null }
+            model.next()
+            assertEquals(step, model.state.value.step)
+        }
+        assertEquals(NextScreen.Save, screen())
+    }
+
+    @Test
+    fun oneCityGoesFromDatesStraightToStart() = runTest(dispatcher) {
+        val model = env().wizard()
+        model.pick(city(1, "Рим"))
+        model.addPicked()
+        model.next()
+        model.setDates(LocalDate(2027, 5, 1), null)
+        assertEquals(NextScreen.Step(WizardStep.Start), model.state.value.nextScreen)
+        model.next()
+        assertEquals(NextScreen.Step(WizardStep.Fill), model.state.value.nextScreen)
+    }
 
     // --- Загрузка мест ---
 
@@ -216,6 +281,11 @@ class TripWizardPlanTest : ScreenModelTest() {
         model.nameStartPoint("  Вокзал ")
         model.startFromPoint()
         model.next()
+        // Третий город: ничего не выбрано заранее, и дальше без ответа не пройти.
+        assertFalse(model.state.value.canGoOn)
+        model.next()
+        assertEquals(WizardStep.Start, model.state.value.step)
+        model.startUndecided()
         model.next()
         assertEquals(WizardStep.Fill, model.state.value.step)
 
@@ -225,12 +295,60 @@ class TripWizardPlanTest : ScreenModelTest() {
         assertEquals("Вокзал", starts[1]?.name)
         assertEquals(-160.0, starts[1]!!.lon)
 
-        // Назад — к последнему городу; центр отменяет выбранную точку.
+        // Назад — к последнему городу; «Пока не знаю» отменяет выбранную точку, а точка — его.
         model.back()
         assertEquals("Лима", model.state.value.asked?.name)
         model.back()
-        model.startFromCenter()
+        model.startUndecided()
         assertNull(model.state.value.destinations()[1].start)
+        assertTrue(model.state.value.canGoOn)
+        model.pickPoint()
+        model.startFromPoint()
+        assertTrue(model.state.value.undecided.none { it == model.state.value.asked!!.key })
+    }
+
+    @Test
+    fun undecidedStartLetsThroughWithoutHotelsAndSurvivesProcessDeath() = runTest(dispatcher) {
+        val env = env { call, _ -> if (call == "POST /areas") OK to area("a", "failed") else null }
+        val saved = SavedStateHandle()
+        val model = env.wizard(saved = saved)
+        model.toStart("Рим")
+        model.await { it.areas.values.any { load -> !load.running } }
+        assertFalse(model.state.value.canGoOn)
+        model.startUndecided()
+        testScheduler.runCurrent()
+
+        val copy = SavedStateHandle(mapOf(TripWizardViewModel.SAVED_KEY to saved.get<String>(TripWizardViewModel.SAVED_KEY)))
+        val restored = env.wizard(saved = copy)
+        assertTrue(restored.state.value.canGoOn)
+        restored.next()
+        assertEquals(WizardStep.Fill, restored.state.value.step)
+        // Адреса центра города никто не спрашивал.
+        assertTrue(env.addressCalls().isEmpty())
+    }
+
+    @Test
+    fun hotelsBecomeAvailableByThemselvesAfterReturnToApp() = runTest(dispatcher) {
+        var ready = false
+        val env = env { call, _ ->
+            if (call == "POST /areas" || call == "GET /areas/a") OK to area("a", if (ready) "ready" else "loading") else null
+        }
+        val model = env.wizard()
+        model.toStart("Рим")
+        assertTrue(model.await { it.areas.values.any { load -> load.area != null } }.areas.values.single().running)
+        model.setVisible(false)
+        ready = true
+        model.setVisible(true)
+
+        val area = model.await { it.areasReady }.areas.values.single().area
+        assertEquals(2, area?.hotelsCount)
+        model.pickHotel()
+        model.await { it.hotels.items.isNotEmpty() }
+        // Поиск по названию уходит на сервер.
+        val before = model.state.value.hotels.attempt
+        model.searchHotels("маяк")
+        model.await { it.hotels.attempt > before && it.hotels.items.isNotEmpty() }
+        assertTrue(env.calls.any { "/hotels?q=" in it.first })
     }
 
     // --- Адрес точки ---
@@ -249,23 +367,20 @@ class TripWizardPlanTest : ScreenModelTest() {
         val env = addressEnv { address("улица Ленина, 12") }
         val model = env.wizard()
         model.toStart("Рим")
-        // Центр города показан вместе с адресом.
-        model.await { it.addressSource(it.cities[0]) == "© OpenStreetMap contributors" }
-        assertEquals("улица Ленина, 12", model.state.value.addresses[GeoPoint(51.0, 20.0)]?.address)
-
         model.pickPoint()
         repeat(5) {
             model.movePoint(GeoPoint(51.0, 20.1 + it / 100.0))
             advanceTimeBy(500)
         }
-        assertEquals(1, env.addressCalls().size)
-        assertNull(model.state.value.startPointAddress)
+        assertTrue(env.addressCalls().isEmpty())
         model.await { it.startPointAddress != null }
-        assertEquals(listOf("GET /destinations/address?lat=51.0&lon=20.0", "GET /destinations/address?lat=51.0&lon=20.14"), env.addressCalls())
+        assertEquals(listOf("GET /destinations/address?lat=51.0&lon=20.14"), env.addressCalls())
 
         // Карта дрогнула: точка и адрес прежние.
         model.movePoint(GeoPoint(51.000001, 20.140001))
         assertEquals("улица Ленина, 12", model.state.value.startPointAddress?.address)
+        model.startFromPoint()
+        assertEquals("© OpenStreetMap contributors", model.state.value.let { it.addressSource(it.cities[0]) })
     }
 
     @Test
@@ -350,17 +465,63 @@ class TripWizardPlanTest : ScreenModelTest() {
     }
 
     @Test
+    fun slowAddressDoesNotHoldWizardAndIsShownWhenItComes() = runTest(dispatcher) {
+        // Сервер отвечает об адресе до 6,5 секунды.
+        val answered = CompletableDeferred<Unit>()
+        val env = addressEnv {
+            answered.await()
+            address("улица Ленина, 12")
+        }
+        val model = env.wizard()
+        model.toStart("Рим")
+        model.pickPoint()
+        advanceTimeBy(TripWizardViewModel.ADDRESS_DELAY_MS + 1)
+        withContext(Dispatchers.Default) { withTimeout(10_000) { while (env.addressCalls().isEmpty()) delay(5) } }
+        model.startFromPoint()
+        assertTrue(model.state.value.canGoOn)
+        model.next()
+        assertEquals(WizardStep.Fill, model.state.value.step)
+        advanceTimeBy(6_500)
+        assertNull(model.state.value.startName(model.state.value.cities[0]))
+
+        answered.complete(Unit)
+        model.await { it.startName(it.cities[0]) == "улица Ленина, 12" }
+        assertEquals("улица Ленина, 12", model.state.value.destinations().single().start?.name)
+        assertEquals(1, env.addressCalls().size)
+    }
+
+    @Test
     fun busyServerIsAskedForAddressOnceMoreForSamePoint() = runTest(dispatcher) {
         // Срок, ушёл ли пользователь с шага, сколько запросов ждать.
         for ((retryAfter, left, expected) in listOf(Triple(2, false, 2), Triple(2, true, 1), Triple(3600, false, 1))) {
-            val env = addressEnv { HttpStatusCode.ServiceUnavailable to """{"detail":"busy"}""" }
+            val asked = CompletableDeferred<Unit>()
+            val answer = CompletableDeferred<Unit>()
+            val env = addressEnv {
+                asked.complete(Unit)
+                answer.await()
+                HttpStatusCode.ServiceUnavailable to """{"detail":"busy"}"""
+            }
             env.retryAfterS = retryAfter
             val model = env.wizard()
             model.toStart("Рим")
+            model.pickPoint()
             testScheduler.runCurrent()
             advanceTimeBy(701)
-            if (left) model.next()
-            repeat(20) {
+            // Уходят, когда запрос уже у сервера: ушедший раньше его бы просто отменил.
+            asked.await()
+            if (left) model.back()
+            answer.complete(Unit)
+            // Ответ приходит из настоящего потока: сколько его ждать, заранее не известно.
+            withContext(Dispatchers.Default) {
+                withTimeout(10_000) {
+                    while (env.addressCalls().size < expected) {
+                        delay(5)
+                        withContext(dispatcher) { advanceTimeBy(1_000) }
+                    }
+                }
+            }
+            // Больше запросов не будет, сколько ни жди.
+            repeat(10) {
                 withContext(Dispatchers.Default) { delay(10) }
                 advanceTimeBy(500_000)
             }
@@ -369,28 +530,16 @@ class TripWizardPlanTest : ScreenModelTest() {
     }
 
     @Test
-    fun centerCanBeOpenedOnMapEvenWithOwnPoint() = runTest(dispatcher) {
-        val model = addressEnv { address(null) }.wizard()
-        model.toStart("Рим")
-        model.pickPoint()
-        model.movePoint(GeoPoint(10.0, 20.0))
-        model.nameStartPoint("Дом")
-        model.startFromPoint()
-        model.pickPoint(fromCenter = true)
-        assertEquals(GeoPoint(51.0, 20.0) to "", model.state.value.startPoint to model.state.value.startPointName)
-    }
-
-    @Test
-    fun suggestedTitleNamesTripNotCity() {
-        val start = LocalDate(2027, 1, 7)
-        val end = LocalDate(2027, 1, 8)
-        assertEquals("Светлогорск, 7–8 января", suggestedTitle(listOf("Светлогорск"), start, end))
-        assertEquals("Рим и Осло, 7–8 января", suggestedTitle(listOf("Рим", "Осло"), start, end))
-        assertEquals("Рим, Осло и ещё 2 города, 7 января", suggestedTitle(listOf("Рим", "Осло", "Лима", "Бонн"), start, start))
-        val long = suggestedTitle(listOf("я".repeat(200)), start, end)
-        assertEquals(200, long.length)
-        assertTrue(long.endsWith("я, 7–8 января"))
-        assertEquals("", suggestedTitle(emptyList(), start, end))
+    fun suggestedTitleListsCitiesWithoutDates() {
+        val cities = listOf("Токио", "Киото", "Хиросима", "Осака", "Нара", "Кобе", "Нагоя")
+        assertEquals("Токио", suggestedTitle(cities.take(1)))
+        assertEquals("Токио и Киото", suggestedTitle(cities.take(2)))
+        assertEquals("Токио, Киото и Хиросима", suggestedTitle(cities.take(3)))
+        assertEquals("Токио, Киото и ещё 2 города", suggestedTitle(cities.take(4)))
+        assertEquals("Токио, Киото и ещё 5 городов", suggestedTitle(cities))
+        assertEquals("", suggestedTitle(emptyList()))
+        // Название длиннее 200 символов сервер не примет.
+        assertEquals(200, suggestedTitle(listOf("я".repeat(150), "ю".repeat(150))).length)
     }
 
     // --- Чем наполнить ---
@@ -400,8 +549,7 @@ class TripWizardPlanTest : ScreenModelTest() {
         val env = env()
         val model = env.wizard()
         model.toStart("Рим", "Осло")
-        model.next()
-        model.next()
+        repeat(2) { model.pickStartIfNone() }
         assertFalse(model.state.value.canGoOn)
         assertEquals(8, model.state.value.steps.size)
         model.chooseFill(TripFill.Manual)
@@ -410,7 +558,7 @@ class TripWizardPlanTest : ScreenModelTest() {
 
         val state = model.state.value
         assertEquals(WizardStep.Name, state.step)
-        assertEquals("Рим и Осло, 1–2 мая", state.title)
+        assertEquals("Рим и Осло", state.title)
         // Название длиннее 200 символов сервер не примет: лишнее в поле не попадает.
         model.setTitle("я".repeat(201))
         assertEquals(200, model.state.value.title.length)
@@ -436,7 +584,7 @@ class TripWizardPlanTest : ScreenModelTest() {
         val env = env()
         val model = env.wizard()
         model.toStart("Рим")
-        model.next()
+        model.pickStartIfNone()
         model.chooseFill(TripFill.Auto)
         model.next()
         model.next()
@@ -456,13 +604,13 @@ class TripWizardPlanTest : ScreenModelTest() {
     @Test
     fun longTripCannotBeFilledAutomatically() = runTest(dispatcher) {
         val model = env().wizard()
-        model.toStart("Рим", days = 15)
+        model.toStart("Рим", days = 31)
         assertEquals(AutoFillProblem.TooLong, model.state.value.autoFillProblem)
-        model.next()
+        model.pickStartIfNone()
         model.chooseFill(TripFill.Auto)
         assertFalse(model.state.value.canGoOn)
 
-        model.setDates(LocalDate(2027, 5, 1), LocalDate(2027, 5, 14))
+        model.setDates(LocalDate(2027, 5, 1), LocalDate(2027, 5, 30))
         assertNull(model.state.value.autoFillProblem)
     }
 
@@ -480,8 +628,9 @@ class TripWizardPlanTest : ScreenModelTest() {
         }
         val model = env.wizard(interests = listOf("museum", "gone"))
         model.toStart("Рим", "Осло")
-        model.next()
-        model.next()
+        model.pickPoint()
+        model.startFromPoint()
+        repeat(2) { model.pickStartIfNone() }
         model.chooseFill(TripFill.Auto)
         model.next()
         model.await { it.categories.value != null }
@@ -539,6 +688,238 @@ class TripWizardPlanTest : ScreenModelTest() {
         model.await { it.plan != null }
         assertEquals(2, env.count("POST /recommendations/trip-plan"))
         assertEquals(2, model.state.value.plannedDays.single().stops.size)
+    }
+
+    @Test
+    fun hotelIsViewedOnMapWithoutLosingList() = runTest(dispatcher) {
+        val env = env { call, _ ->
+            if ("/hotels" !in call) return@env null
+            fun hotel(id: Int) = """{"id":"h-$id","name":"Маяк $id","kind":"hotel","lat":2.0,"lon":$id.0,"address":null,"stars":3}"""
+            OK to """{"items":[${hotel(1)},${hotel(2)}],"total":2}"""
+        }
+        val model = env.wizard()
+        model.toStart("Рим")
+        model.await { it.areasReady }
+        model.pickHotel()
+        model.await { it.hotels.items.isNotEmpty() }
+        val before = model.state.value.hotels.attempt
+        model.searchHotels("маяк")
+        val (first, second) = model.await { it.hotels.attempt > before && it.hotels.items.isNotEmpty() }.hotels.items
+
+        model.viewHotel(first)
+        // Нажатие на соседнюю метку.
+        model.viewHotel(second)
+        assertEquals(second, model.state.value.viewedHotel)
+        val asked = env.calls.count { "/hotels" in it.first }
+        model.back()
+        val list = model.state.value
+        assertNull(list.viewedHotel)
+        assertEquals(StartMode.Hotel to "маяк", list.startMode to list.hotelQuery)
+        assertEquals(listOf(first, second), list.hotels.items)
+        assertEquals(asked, env.calls.count { "/hotels" in it.first })
+
+        model.viewHotel(second)
+        model.startFrom(second)
+        assertEquals("h-2", model.state.value.chosenHotel?.hotelId)
+        assertEquals(StartMode.Options to null, model.state.value.let { it.startMode to it.viewedHotel })
+
+        // Выбранный открывается на карте и без списка; «Назад» возвращает к вопросу.
+        model.viewChosenHotel()
+        val viewed = model.state.value.viewedHotel!!
+        assertEquals(listOf<Any?>("h-2", "Маяк 2", 2.0, 2.0, null), viewed.run { listOf(id, name, lat, lon, address) })
+        model.back()
+        assertEquals(StartMode.Options to null, model.state.value.let { it.startMode to it.viewedHotel })
+        assertEquals("h-2", model.state.value.chosenHotel?.hotelId)
+    }
+
+    /** План одного дня с тремя местами по часу: дорога до первого и обратно известна. */
+    private fun threeStopsEnv() = env { call, _ ->
+        if (call != "POST /recommendations/trip-plan") return@env null
+        OK to plan(day(0, 0, stop("a", "10:00:00"), stop("b", "12:00:00"), stop("c", "14:30:00")), day(1, 0, stop("d", "10:00:00")))
+    }
+
+    private fun TripWizardViewModel.times() = state.value.plannedDays.first().stops.map { it.startTime?.toString() to it.durationMin }
+
+    @Test
+    fun changedDurationShiftsRestOfTheDayAndIsSaved() = runTest(dispatcher) {
+        val env = threeStopsEnv()
+        val model = env.wizard()
+        model.toStart("Рим", days = 2)
+        model.toPlan()
+        model.await { it.plan != null }
+
+        model.setDuration(0, "a", 90)
+        assertEquals(listOf("10:00" to 90, "12:30" to 60, "15:00" to 60), model.times())
+        model.setDuration(0, "b", 15)
+        assertEquals(listOf("10:00" to 90, "12:30" to 15, "14:15" to 60), model.times())
+        val days = model.state.value.plannedDays
+        // Сервер насчитал 300 минут: +30 и −45. Дорога прежняя, другой день не изменился.
+        assertEquals(285 to 2000.0, days[0].durationMin to days[0].distanceM)
+        assertEquals(LocalTime(10, 0) to 300, days[1].stops.single().startTime to days[1].durationMin)
+
+        // Убранное место больше ничего не сдвигает.
+        model.removeStop(0, "a")
+        assertEquals(listOf("12:00" to 15, "13:45" to 60), model.times())
+        // За полночь время начала не переносится: в этом дне его нет.
+        model.setDuration(0, "b", 12 * 60)
+        assertEquals(listOf("12:00" to 720, null to 60), model.times())
+        model.setDuration(0, "b", 15)
+
+        model.next()
+        model.next()
+        val id = model.await { it.createdTripId != null }.createdTripId!!
+        val items = env.trips.observeItems(id).first().map { it.item }
+        assertEquals(listOf(15, 60, 60), items.map { it.durationMin })
+        assertEquals(LocalTime(13, 45), items[1].startTime)
+    }
+
+    @Test
+    fun changedDurationSurvivesProcessDeathButNotAnotherPlan() = runTest(dispatcher) {
+        val saved = SavedStateHandle()
+        val env = threeStopsEnv()
+        val model = env.wizard(saved = saved)
+        model.toStart("Рим", days = 2)
+        model.toPlan()
+        model.await { it.plan != null }
+        model.setDuration(0, "a", 90)
+        testScheduler.runCurrent()
+
+        val copy = SavedStateHandle(mapOf(TripWizardViewModel.SAVED_KEY to saved.get<String>(TripWizardViewModel.SAVED_KEY)))
+        val restored = env.wizard(saved = copy)
+        restored.await { it.plan != null }
+        assertEquals(90, restored.times().first().second)
+
+        restored.back()
+        restored.setPace(Pace.Intense)
+        restored.next()
+        restored.await { it.plan != null }
+        assertEquals(60, restored.times().first().second)
+        // И с прежними ответами план уже другой: изменённое время не возвращается.
+        restored.back()
+        restored.setPace(Pace.Normal)
+        restored.next()
+        restored.await { it.plan != null }
+        assertEquals(60, restored.times().first().second)
+    }
+
+    @Test
+    fun dayWithoutStartHasNoWayToFirstPlaceAndBack() = runTest(dispatcher) {
+        val model = threeStopsEnv().wizard()
+        model.toStart("Рим", days = 2)
+        model.toPlan()
+        val day = model.await { it.plan != null }.plannedDays.first()
+        assertEquals(listOf(false, true, true), day.stops.map { it.travel != null })
+        assertNull(day.returnLeg)
+        assertNotNull(day.distanceM)
+    }
+
+    @Test
+    fun wayBackEndsTheDayAndMovesWithIt() = runTest(dispatcher) {
+        val model = threeStopsEnv().wizard()
+        model.toStart("Рим", days = 2)
+        model.pickPoint()
+        model.nameStartPoint("Вокзал")
+        model.startFromPoint()
+        model.toPlan()
+        model.await { it.plan != null }
+        fun day() = model.state.value.plannedDays.first()
+
+        // Последнее место с 14:30, час там и 10 минут обратно.
+        assertEquals(600.0, day().returnLeg?.durationS)
+        assertEquals(LocalTime(15, 40), day().returnTime)
+        model.setDuration(0, "a", 90)
+        assertEquals(LocalTime(16, 10) to 330, day().returnTime to day().durationMin)
+        // Без среднего места время то же, а без последнего дорога обратно неизвестна.
+        model.removeStop(0, "b")
+        assertEquals(LocalTime(16, 10), day().returnTime)
+        model.removeStop(0, "c")
+        assertNull(day().returnLeg)
+        assertNull(day().returnTime)
+    }
+
+    @Test
+    fun overloadedDayIsReportedButNotForbidden() = runTest(dispatcher) {
+        val model = threeStopsEnv().wizard()
+        model.toStart("Рим", days = 2)
+        model.pickPoint()
+        model.startFromPoint()
+        model.toPlan()
+        model.await { it.plan != null }
+        fun day() = model.state.value.plannedDays.first()
+
+        assertEquals(DayLoad.Normal, day().load)
+        // Сервер насчитал 300 минут; 12 часов — ещё не много.
+        model.setDuration(0, "a", 60 + 420)
+        assertEquals(720 to DayLoad.Normal, day().durationMin to day().load)
+        model.setDuration(0, "a", 60 + 425)
+        assertEquals(DayLoad.Long, day().load)
+        // Возвращались в 15:40: до полуночи остаётся 500 минут.
+        model.setDuration(0, "a", 60 + 499)
+        assertEquals(LocalTime(23, 59) to DayLoad.Long, day().returnTime to day().load)
+        model.setDuration(0, "a", 60 + 501)
+        assertEquals(null to DayLoad.Overflow, day().returnTime to day().load)
+        assertEquals(DayLoad.Normal, model.state.value.plannedDays[1].load)
+        assertTrue(model.state.value.canGoOn)
+    }
+
+    @Test
+    fun overloadIsReportedByWhatIsKnownAfterRemoval() = runTest(dispatcher) {
+        val model = threeStopsEnv().wizard()
+        model.toStart("Рим", days = 2)
+        model.pickPoint()
+        model.startFromPoint()
+        model.toPlan()
+        model.await { it.plan != null }
+        fun day() = model.state.value.plannedDays.first()
+
+        // Два посещения по 12 часов, третье место убрано: дорога до него и обратно неизвестна.
+        model.setDuration(0, "a", 720)
+        model.setDuration(0, "b", 720)
+        assertEquals(DayLoad.Overflow, day().load)
+        model.removeStop(0, "c")
+        assertNull(day().durationMin)
+        // 1440 минут и два отрезка по 400 секунд.
+        assertEquals(1453 to DayLoad.Overflow, day().knownMin to day().load)
+
+        // Меньше 12 часов известной части — предупреждать не о чем.
+        model.setDuration(0, "a", 60)
+        model.setDuration(0, "b", 646)
+        assertEquals(719 to DayLoad.Normal, day().knownMin to day().load)
+        model.setDuration(0, "b", 648)
+        assertEquals(DayLoad.Long, day().load)
+
+        // Осталось одно место с 12:00: дорога до него тоже неизвестна, до полуночи ровно 12 часов.
+        model.removeStop(0, "a")
+        model.setDuration(0, "b", 720)
+        assertEquals(720 to DayLoad.Normal, day().knownMin to day().load)
+        model.setDuration(0, "b", 721)
+        assertEquals(DayLoad.Overflow, day().load)
+
+        model.removeStop(0, "b")
+        assertEquals(0 to DayLoad.Normal, day().knownMin to day().load)
+    }
+
+    @Test
+    fun gapOfRemovedPlaceCountsTowardsMidnight() = runTest(dispatcher) {
+        val model = threeStopsEnv().wizard()
+        model.toStart("Рим", days = 2)
+        model.toPlan()
+        model.await { it.plan != null }
+        fun day() = model.state.value.plannedDays.first()
+
+        // Места в 10:00 и 14:30, между ними убранное: известно 11 часов, но день кончается в 00:30.
+        model.removeStop(0, "b")
+        model.setDuration(0, "c", 600)
+        assertEquals(660 to DayLoad.Overflow, day().knownMin to day().load)
+        // Ровно в полночь — ещё тот же день.
+        model.setDuration(0, "c", 570)
+        assertEquals(DayLoad.Normal, day().load)
+    }
+
+    @Test
+    fun wayIsNamedNextToDistance() {
+        assertEquals(Res.string.travel_by_foot, TravelProfile.Foot.byWhat)
+        assertEquals(Res.string.travel_by_car, TravelProfile.Car.byWhat)
     }
 
     @Test
@@ -734,7 +1115,7 @@ class TripWizardPlanTest : ScreenModelTest() {
         val env = env()
         val model = env.wizard()
         model.toStart("Рим")
-        model.next()
+        model.pickStartIfNone()
         model.chooseFill(TripFill.Manual)
         model.next()
         assertTrue(model.state.value.canGoOn)
@@ -918,12 +1299,19 @@ class TripWizardPlanTest : ScreenModelTest() {
             "removed":["0/a"],"without_plan":false,"own_title":"Отпуск"}"""
         val model = env().wizard(saved = SavedStateHandle(mapOf(TripWizardViewModel.SAVED_KEY to old)))
         assertEquals("Отпуск", model.state.value.title)
+        // Своего названия не вводили — оно предлагается по городам.
+        val unnamed = old.replace("\"Отпуск\"", "null")
+        val suggested = env().wizard(saved = SavedStateHandle(mapOf(TripWizardViewModel.SAVED_KEY to unnamed)))
+        assertEquals("Рим", suggested.state.value.title)
+        // О стране та версия не спрашивала: города уже выбраны, поиск — по всему миру.
+        assertEquals(WhereStage.Map to null, model.state.value.whereStage to model.state.value.country)
         assertEquals(WizardStep.Plan, model.state.value.step)
         model.await { it.plan != null }
 
         // Запись, которую не разобрать, — это новый мастер, а не падение.
         val broken = env().wizard(saved = SavedStateHandle(mapOf(TripWizardViewModel.SAVED_KEY to """{"step":"Gone"}""")))
         assertEquals(WizardStep.Where, broken.state.value.step)
+        assertEquals(WhereStage.Country, broken.state.value.whereStage)
     }
 
     @Test

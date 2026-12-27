@@ -1,5 +1,6 @@
 package com.tripplanner.data
 
+import com.tripplanner.model.Country
 import com.tripplanner.model.Destination
 import com.tripplanner.model.GeoPoint
 import com.tripplanner.model.PointAddress
@@ -7,11 +8,13 @@ import io.ktor.http.HttpStatusCode
 
 /** Направления поездок: населённые пункты мира по названию и по точке на карте. */
 class DestinationRepository(private val api: Api) {
-    /** Города, название которых начинается с [query]. */
-    suspend fun search(query: String): List<Destination> {
+    suspend fun countries(): List<Country> = api.countries()
+
+    /** Города, название которых начинается с [query]; [country] — код страны, null — по всему миру. */
+    suspend fun search(query: String, country: String? = null): List<Destination> {
         val text = query.trim().takeSymbols(MAX_DESTINATION_NAME_LENGTH)
         // Пустой запрос сервер отклоняет.
-        return if (text.isEmpty()) emptyList() else api.searchDestinations(text, SEARCH_LIMIT)
+        return if (text.isEmpty()) emptyList() else api.searchDestinations(text, country, SEARCH_LIMIT)
     }
 
     /**

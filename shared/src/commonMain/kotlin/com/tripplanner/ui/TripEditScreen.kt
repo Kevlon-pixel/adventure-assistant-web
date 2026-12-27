@@ -8,20 +8,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material3.Button
-import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DateRangePicker
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,7 +16,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.error
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -44,6 +32,7 @@ import com.tripplanner.res.Res
 import com.tripplanner.res.action_cancel
 import com.tripplanner.res.action_done
 import com.tripplanner.res.action_save
+import com.tripplanner.res.input_limit
 import com.tripplanner.res.trip_edit_dates
 import com.tripplanner.res.trip_edit_description
 import com.tripplanner.res.trip_edit_existing
@@ -52,7 +41,20 @@ import com.tripplanner.res.trip_edit_read_failed_hint
 import com.tripplanner.res.trip_edit_title
 import com.tripplanner.res.trip_edit_too_long
 import com.tripplanner.ui.base.StateViewModel
+import com.tripplanner.ui.base.ready
+import com.tripplanner.ui.kit.ActionPair
+import com.tripplanner.ui.kit.ButtonKind
+import com.tripplanner.ui.kit.FieldError
+import com.tripplanner.ui.kit.RangeCalendar
+import com.tripplanner.ui.kit.RouteButton
+import com.tripplanner.ui.kit.RouteField
+import com.tripplanner.ui.kit.RouteHeader
+import com.tripplanner.ui.kit.RouteIcons
+import com.tripplanner.ui.kit.RouteSheet
+import com.tripplanner.ui.kit.ScreenPadding
+import kotlin.math.max
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.daysUntil
@@ -60,6 +62,8 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * @property ready false, пока поездка читается из базы
+ * @property today раньше этого дня поездку не назначить
+ * @property original даты, с которыми поездка сохранена; null — она ещё читается
  * @property savedTripId поездка сохранена — экрану пора закрыться
  */
 data class TripEditState(
@@ -67,14 +71,25 @@ data class TripEditState(
     val description: String = "",
     val startDate: LocalDate,
     val endDate: LocalDate,
+    val today: LocalDate,
+    val original: TripDates? = null,
     val ready: Boolean,
     val savedTripId: String? = null,
 ) {
     /** Поездка длиннее, чем принимает сервер. */
     val tooLong: Boolean get() = !fitsTrip(startDate, endDate)
     val canSave: Boolean
-        get() = ready && !tooLong && title.isNotBlank() && title.symbolCount() <= MAX_TRIP_TITLE_LENGTH
+        get() = ready && !tooLong && allows(startDate, endDate) && title.isNotBlank() && title.symbolCount() <= MAX_TRIP_TITLE_LENGTH
+
+    /** Прошедшие дни выбрать нельзя; у начавшейся поездки остаётся её собственное начало. */
+    fun canPick(date: LocalDate): Boolean = date >= today || date == original?.start
+
+    /** Прежние даты годятся всегда: у прошедшей поездки можно поправить название и описание. */
+    fun allows(start: LocalDate, end: LocalDate): Boolean =
+        TripDates(start, end) == original || (canPick(start) && end >= today)
 }
+
+data class TripDates(val start: LocalDate, val end: LocalDate)
 
 private fun fitsTrip(start: LocalDate, end: LocalDate): Boolean = start.daysUntil(end) < MAX_TRIP_DAYS
 
@@ -82,7 +97,8 @@ private fun fitsTrip(start: LocalDate, end: LocalDate): Boolean = start.daysUnti
 class TripEditViewModel(
     private val tripId: String,
     private val trips: TripRepository,
-) : StateViewModel<TripEditState>(TripEditState(startDate = today(), endDate = today(), ready = false)) {
+    today: LocalDate = today(),
+) : StateViewModel<TripEditState>(TripEditState(startDate = today, endDate = today, today = today, ready = false)) {
     init {
         viewModelScope.launch {
             // Поездки может уже не быть: её удалили на другом устройстве.
@@ -93,6 +109,7 @@ class TripEditViewModel(
                     description = trip.description.orEmpty(),
                     startDate = trip.startDate,
                     endDate = trip.endDate,
+                    original = TripDates(trip.startDate, trip.endDate),
                     ready = true,
                 )
             }
@@ -125,12 +142,7 @@ fun TripEditScreen(
     LaunchedEffect(state.savedTripId) { state.savedTripId?.let(onSaved) }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(Res.string.trip_edit_existing)) },
-                navigationIcon = { BackButton(onBack) },
-            )
-        },
+        topBar = { RouteHeader(stringResource(Res.string.trip_edit_existing), onBack = onBack) },
     ) { padding ->
         if (!state.ready) {
             SkeletonOrProblem(
@@ -148,81 +160,98 @@ fun TripEditScreen(
                 .padding(padding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+                .padding(ScreenPadding),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            OutlinedTextField(
+            val titleHint = inputLimit(state.title, MAX_TRIP_TITLE_LENGTH)
+            RouteField(
                 value = state.title,
                 onValueChange = model::setTitle,
-                label = { Text(stringResource(Res.string.trip_edit_title)) },
-                supportingText = limitHint(state.title, MAX_TRIP_TITLE_LENGTH),
-                isError = state.title.symbolCount() > MAX_TRIP_TITLE_LENGTH,
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                label = stringResource(Res.string.trip_edit_title),
+                error = titleHint.takeIf { state.title.symbolCount() > MAX_TRIP_TITLE_LENGTH },
+                hint = titleHint,
             )
-            OutlinedTextField(
+            RouteField(
                 value = state.description,
                 onValueChange = { model.edit { copy(description = it) } },
-                label = { Text(stringResource(Res.string.trip_edit_description)) },
+                label = stringResource(Res.string.trip_edit_description),
+                singleLine = false,
                 minLines = 2,
-                modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedButton(onClick = { pickingDates = true }, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.DateRange, contentDescription = null)
-                Text(formatDateRange(state.startDate, state.endDate), modifier = Modifier.padding(start = 8.dp))
-            }
-            if (state.tooLong) {
-                Text(
-                    stringResource(Res.string.trip_edit_too_long, MAX_TRIP_DAYS),
-                    color = MaterialTheme.colorScheme.error,
+            Column {
+                RouteButton(
+                    text = formatDateRange(state.startDate, state.endDate),
+                    onClick = { pickingDates = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    kind = ButtonKind.Second,
+                    icon = RouteIcons.Calendar,
                 )
+                if (state.tooLong) FieldError(stringResource(Res.string.trip_edit_too_long, MAX_TRIP_DAYS))
             }
-            Button(onClick = model::save, enabled = state.canSave, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(Res.string.action_save))
-            }
+            RouteButton(
+                text = stringResource(Res.string.action_save),
+                onClick = model::save,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = state.canSave,
+            )
         }
     }
 
     if (pickingDates) {
-        val picker = rememberDateRangePickerState(
-            initialSelectedStartDateMillis = state.startDate.toPickerMillis(),
-            initialSelectedEndDateMillis = state.endDate.toPickerMillis(),
-        )
-        val start = picker.selectedStartDateMillis?.let(::pickerMillisToDate)
-        // Выбрана одна дата — поездка на один день.
-        val end = picker.selectedEndDateMillis?.let(::pickerMillisToDate) ?: start
-        val fits = start == null || end == null || fitsTrip(start, end)
-        DatePickerDialog(
-            onDismissRequest = { pickingDates = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        if (start != null && end != null) model.edit { copy(startDate = start, endDate = end) }
-                        pickingDates = false
-                    },
-                    enabled = start != null && fits,
-                ) { Text(stringResource(Res.string.action_done)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pickingDates = false }) { Text(stringResource(Res.string.action_cancel)) }
-            },
-        ) {
-            DateRangePicker(
-                state = picker,
-                title = {
-                    Text(
-                        if (fits) {
-                            stringResource(Res.string.trip_edit_dates)
-                        } else {
-                            stringResource(Res.string.trip_edit_too_long, MAX_TRIP_DAYS)
-                        },
-                        color = if (fits) Color.Unspecified else MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(start = 24.dp, top = 16.dp),
-                    )
-                },
-                showModeToggle = false,
-                modifier = Modifier.fillMaxWidth().weight(1f),
-            )
+        DatesSheet(state, onDismiss = { pickingDates = false }) { start, end ->
+            model.edit { copy(startDate = start, endDate = end) }
+            pickingDates = false
         }
     }
 }
+
+/** Выбор дат поездки. Выбрана одна дата — поездка на один день. */
+@Composable
+private fun DatesSheet(state: TripEditState, onDismiss: () -> Unit, onConfirm: (LocalDate, LocalDate) -> Unit) {
+    var start by remember { mutableStateOf(state.startDate) }
+    var end by remember { mutableStateOf<LocalDate?>(state.endDate) }
+    val until = end ?: start
+    val fits = fitsTrip(start, until)
+    RouteSheet(
+        title = stringResource(Res.string.trip_edit_dates),
+        onDismiss = onDismiss,
+        scroll = false,
+        footer = {
+            ActionPair {
+                RouteButton(stringResource(Res.string.action_cancel), onDismiss, kind = ButtonKind.Second)
+                RouteButton(
+                    text = stringResource(Res.string.action_done),
+                    onClick = { onConfirm(start, until) },
+                    enabled = fits && state.allows(start, until),
+                )
+            }
+        },
+    ) {
+        if (!fits) {
+            FieldError(
+                stringResource(Res.string.trip_edit_too_long, MAX_TRIP_DAYS),
+                Modifier.padding(horizontal = ScreenPadding),
+            )
+        }
+        RangeCalendar(
+            start = start,
+            end = end,
+            onChange = { from, to ->
+                start = from
+                end = to
+            },
+            canPick = state::canPick,
+            firstMonth = minOf(state.today, state.startDate),
+            lastMonth = LAST_MONTH,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+    }
+}
+
+/** Дальше этого месяца календарь не листается. */
+private val LAST_MONTH = LocalDate(2100, 12, 1)
+
+/** Подсказка о пределе под полем, когда текст дошёл до него; null — места ещё достаточно. */
+@Composable
+internal fun inputLimit(text: String, max: Int): String? =
+    if (text.symbolCount() < max) null else stringResource(Res.string.input_limit, max)

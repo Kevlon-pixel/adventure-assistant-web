@@ -2,22 +2,18 @@ package com.tripplanner.ui
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -35,6 +31,13 @@ import com.tripplanner.res.auth_login
 import com.tripplanner.res.session_expired_later
 import com.tripplanner.res.session_expired_text
 import com.tripplanner.res.session_expired_title
+import com.tripplanner.res.trip_archived
+import com.tripplanner.res.trip_archived_undo
+import com.tripplanner.ui.kit.DialogAction
+import com.tripplanner.ui.kit.RouteDialog
+import com.tripplanner.ui.kit.RouteTheme
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.stringResource
 
@@ -45,6 +48,10 @@ data object HomeRoute
 
 @Serializable
 data class TripRoute(val tripId: String)
+
+/** Архив поездок: открывается из профиля. */
+@Serializable
+data object ArchiveRoute
 
 /** Мастер новой поездки. */
 @Serializable
@@ -88,67 +95,6 @@ data class PlaceEditRoute(val placeId: String? = null)
 @Serializable
 data object CategoriesRoute
 
-// Основной цвет — изумрудный, акцент — оранжевый (маршрут на карте, главное действие экрана).
-// Фон нейтральный светло-серый, содержимое лежит на белых плашках: так видно, что к чему
-// относится, а цвет остаётся за тем, что важно.
-private val LightColors = lightColorScheme(
-    primary = Color(0xFF0B7A5C),
-    onPrimary = Color.White,
-    primaryContainer = Color(0xFFD5F2E7),
-    onPrimaryContainer = Color(0xFF00382A),
-    secondary = Color(0xFF46625A),
-    onSecondary = Color.White,
-    secondaryContainer = Color(0xFFD7EFE5),
-    onSecondaryContainer = Color(0xFF0A2E24),
-    tertiary = Color(0xFFD9622B),
-    onTertiary = Color.White,
-    tertiaryContainer = Color(0xFFFFDCCB),
-    onTertiaryContainer = Color(0xFF5A1F04),
-    background = Color(0xFFF3F4F6),
-    onBackground = Color(0xFF171C1F),
-    surface = Color(0xFFF3F4F6),
-    onSurface = Color(0xFF171C1F),
-    surfaceVariant = Color(0xFFE1E5E8),
-    onSurfaceVariant = Color(0xFF586167),
-    outline = Color(0xFF7B848A),
-    outlineVariant = Color(0xFFCDD2D6),
-    // Плашки, нижняя панель, меню и окна — белые; самый тёмный уровень остаётся серым:
-    // на нём держатся дорожка переключателя и циферблат выбора времени.
-    surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color.White,
-    surfaceContainer = Color.White,
-    surfaceContainerHigh = Color.White,
-    surfaceContainerHighest = Color(0xFFE9ECEF),
-)
-
-private val DarkColors = darkColorScheme(
-    primary = Color(0xFF73D9B9),
-    onPrimary = Color(0xFF00382A),
-    primaryContainer = Color(0xFF005140),
-    onPrimaryContainer = Color(0xFFB9F2DD),
-    secondary = Color(0xFFB1CCC2),
-    onSecondary = Color(0xFF1C352E),
-    secondaryContainer = Color(0xFF244A3F),
-    onSecondaryContainer = Color(0xFFCDE9DE),
-    tertiary = Color(0xFFFFB695),
-    onTertiary = Color(0xFF552003),
-    tertiaryContainer = Color(0xFF7A3410),
-    onTertiaryContainer = Color(0xFFFFDCCB),
-    background = Color(0xFF111416),
-    onBackground = Color(0xFFE3E6E9),
-    surface = Color(0xFF111416),
-    onSurface = Color(0xFFE3E6E9),
-    surfaceVariant = Color(0xFF3F464B),
-    onSurfaceVariant = Color(0xFFBFC6CB),
-    outline = Color(0xFF899197),
-    outlineVariant = Color(0xFF3F464B),
-    surfaceContainerLowest = Color(0xFF0C0E10),
-    surfaceContainerLow = Color(0xFF1A1D20),
-    surfaceContainer = Color(0xFF1E2225),
-    surfaceContainerHigh = Color(0xFF282C30),
-    surfaceContainerHighest = Color(0xFF33373B),
-)
-
 private val imageHttpClient by lazy {
     AppGraph.instance.let { graph -> createImageHttpClient(graph.session, graph.api) }
 }
@@ -163,7 +109,7 @@ fun App() {
             .build()
     }
     val imageUrls = remember(graph) { ImageUrls(graph.session, graph.photos) }
-    MaterialTheme(colorScheme = if (isSystemInDarkTheme()) DarkColors else LightColors) {
+    RouteTheme {
         Surface {
             val user by graph.session.user.collectAsStateWithLifecycle()
             val mapStyle by graph.mapPreferences.style.collectAsStateWithLifecycle()
@@ -196,6 +142,25 @@ fun App() {
 @Composable
 private fun MainNavigation(signedIn: Boolean, sessionExpired: Boolean, onExpiredShown: () -> Unit) {
     val nav = rememberNavController()
+    val graph = AppGraph.instance
+    // Экран поездки, которую убрали в архив, уже закрыт: сообщение показывает тот, что под ним.
+    val notices = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val archivedText = stringResource(Res.string.trip_archived)
+    val undoText = stringResource(Res.string.trip_archived_undo)
+    fun showArchived(tripId: String) {
+        val here = nav.currentBackStackEntry?.id
+        scope.launch {
+            // С открытием другого экрана предложение отменить устаревает: возвращаться ему незачем.
+            val leaving = launch {
+                nav.currentBackStackEntryFlow.first { it.id != here }
+                notices.currentSnackbarData?.dismiss()
+            }
+            val result = notices.showSnackbar(archivedText, undoText, duration = SnackbarDuration.Long)
+            leaving.cancel()
+            if (result == SnackbarResult.ActionPerformed) graph.trips.setArchived(tripId, false)
+        }
+    }
     // Выход из аккаунта, смена сервера, истёкший вход: экраны, открытые вошедшим (панели,
     // правка каталога), остаться не должны — возвращаемся на главный. Мастер новой поездки доступен
     // и гостю: он остаётся вместе со сделанным выбором.
@@ -206,21 +171,15 @@ private fun MainNavigation(signedIn: Boolean, sessionExpired: Boolean, onExpired
         wasSignedIn = signedIn
     }
     if (sessionExpired) {
-        AlertDialog(
-            onDismissRequest = onExpiredShown,
-            title = { Text(stringResource(Res.string.session_expired_title)) },
-            text = { Text(stringResource(Res.string.session_expired_text)) },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        onExpiredShown()
-                        nav.navigate(AuthRoute)
-                    },
-                ) { Text(stringResource(Res.string.auth_login)) }
+        RouteDialog(
+            title = stringResource(Res.string.session_expired_title),
+            text = stringResource(Res.string.session_expired_text),
+            onDismiss = onExpiredShown,
+            confirm = DialogAction(stringResource(Res.string.auth_login)) {
+                onExpiredShown()
+                nav.navigate(AuthRoute)
             },
-            dismissButton = {
-                TextButton(onClick = onExpiredShown) { Text(stringResource(Res.string.session_expired_later)) }
-            },
+            dismiss = DialogAction(stringResource(Res.string.session_expired_later), onClick = onExpiredShown),
         )
     }
     // Экраны сменяются сразу, как вкладки главного экрана: плавная подмена одного экрана
@@ -235,13 +194,18 @@ private fun MainNavigation(signedIn: Boolean, sessionExpired: Boolean, onExpired
     ) {
         composable<HomeRoute> {
             HomeScreen(
+                notices = notices,
                 onOpenTrip = { nav.navigate(TripRoute(it)) },
                 onCreateTrip = { nav.navigate(TripWizardRoute) },
                 onOpenPlace = { nav.navigate(PlaceRoute(it)) },
+                onArchive = { nav.navigate(ArchiveRoute) },
                 onModeratorPanel = { nav.navigate(ModeratorRoute) },
                 onAdminPanel = { nav.navigate(AdminRoute) },
                 onSignIn = { nav.navigate(AuthRoute) },
             )
+        }
+        composable<ArchiveRoute> {
+            ArchiveScreen(notices, onBack = { nav.popBackStack() }, onOpenTrip = { nav.navigate(TripRoute(it)) })
         }
         composable<AuthRoute> {
             AuthScreen(onBack = { nav.popBackStack() }, onDone = { nav.popBackStack() })
@@ -275,7 +239,12 @@ private fun MainNavigation(signedIn: Boolean, sessionExpired: Boolean, onExpired
             val route = entry.toRoute<TripRoute>()
             TripScreen(
                 tripId = route.tripId,
+                signedIn = signedIn,
                 onBack = { nav.popBackStack() },
+                onArchived = {
+                    nav.popBackStack()
+                    showArchived(route.tripId)
+                },
                 onEdit = { nav.navigate(TripEditRoute(route.tripId)) },
                 onAddPlace = { day -> nav.navigate(PickPlaceRoute(route.tripId, day)) },
                 onOpenPlace = { nav.navigate(PlaceRoute(it)) },

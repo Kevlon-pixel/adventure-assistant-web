@@ -1,38 +1,23 @@
 package com.tripplanner.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -41,7 +26,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -56,13 +40,17 @@ import com.tripplanner.data.MapStyle
 import com.tripplanner.data.PushRepository
 import com.tripplanner.data.REMINDER_LEAD_OPTIONS
 import com.tripplanner.data.SessionStore
+import com.tripplanner.data.TripRepository
 import com.tripplanner.data.withoutDeleted
 import com.tripplanner.model.Category
 import com.tripplanner.model.GeoPoint
+import com.tripplanner.model.TripSummary
 import com.tripplanner.model.User
 import com.tripplanner.model.UserRole
+import com.tripplanner.model.archived
 import com.tripplanner.res.Res
 import com.tripplanner.res.action_cancel
+import com.tripplanner.res.archive_title
 import com.tripplanner.res.categories_empty
 import com.tripplanner.res.categories_failed
 import com.tripplanner.res.categories_slow
@@ -86,16 +74,34 @@ import com.tripplanner.res.profile_settings
 import com.tripplanner.res.profile_sign_in
 import com.tripplanner.res.reminder_lead_option
 import com.tripplanner.res.tab_profile
+import com.tripplanner.res.tab_trips
 import com.tripplanner.ui.base.Load
 import com.tripplanner.ui.base.StateViewModel
 import com.tripplanner.ui.base.UiText
 import com.tripplanner.ui.base.ready
 import com.tripplanner.ui.base.toUiText
 import com.tripplanner.ui.base.uiText
+import com.tripplanner.ui.kit.DialogAction
+import com.tripplanner.ui.kit.LocalRouteColors
+import com.tripplanner.ui.kit.RouteButton
+import com.tripplanner.ui.kit.RouteDialog
+import com.tripplanner.ui.kit.RouteHeader
+import com.tripplanner.ui.kit.RouteIcons
+import com.tripplanner.ui.kit.RouteOption
+import com.tripplanner.ui.kit.RouteRow
+import com.tripplanner.ui.kit.RouteShapes
+import com.tripplanner.ui.kit.RouteSnackbarHost
+import com.tripplanner.ui.kit.RouteSwitchRow
+import com.tripplanner.ui.kit.RouteText
+import com.tripplanner.ui.kit.RouteTextButton
+import com.tripplanner.ui.kit.RouteTitle
+import com.tripplanner.ui.kit.ScreenPadding
+import com.tripplanner.ui.kit.SectionTitle
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalDate
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -120,8 +126,14 @@ data class ProfileState(
     val loggingOut: Boolean = false,
     /** Отправить удалось не всё: выйти можно, только согласившись потерять остальное. */
     val confirmingDiscard: Boolean = false,
+    /** Поездки, которые закончились раньше этого дня, лежат в архиве. */
+    val today: LocalDate,
+    val trips: List<TripSummary> = emptyList(),
     val message: UiText? = null,
-)
+) {
+    /** Сколько поездок в архиве. */
+    val archivedCount: Int get() = trips.archived(today).size
+}
 
 class ProfileViewModel(
     private val auth: AuthRepository,
@@ -129,12 +141,15 @@ class ProfileViewModel(
     private val push: PushRepository,
     private val mapPreferences: MapPreferences,
     session: SessionStore,
+    trips: TripRepository,
+    today: LocalDate = today(),
 ) : StateViewModel<ProfileState>(
     ProfileState(
         user = session.user.value,
         interests = auth.currentInterests,
         pushAvailable = push.available,
         reminderLeadMin = push.leadMin.value,
+        today = today,
     ),
 ) {
     /** Выбор, который ещё не сохранён; null — показаны действительные интересы. */
@@ -157,6 +172,7 @@ class ProfileViewModel(
             // он только сообщает об изменении, а берутся действующие интересы.
             auth.interests.collect { if (wantedInterests == null) update { it.copy(interests = auth.currentInterests) } }
         }
+        viewModelScope.launch { trips.observeTrips().collect { list -> update { it.copy(trips = list) } } }
         viewModelScope.launch { push.enabled.collect { on -> update { it.copy(pushEnabled = on) } } }
         viewModelScope.launch { push.leadMin.collect { lead -> update { it.copy(reminderLeadMin = lead) } } }
         viewModelScope.launch { mapPreferences.style.collect { style -> update { it.copy(mapStyle = style) } } }
@@ -237,6 +253,9 @@ class ProfileViewModel(
 
     fun onNotificationsDenied() = update { it.copy(message = uiText(Res.string.profile_notifications_denied)) }
 
+    /** Экран снова виден: пока его не было, часть поездок могла закончиться. */
+    fun setToday(today: LocalDate) = update { it.copy(today = today) }
+
     fun messageShown() = update { it.copy(message = null) }
 
     /** @param discardUnsent пользователь согласился потерять неотправленные правки */
@@ -260,28 +279,30 @@ class ProfileViewModel(
 
 /**
  * Профиль. Сверху — кто пользуется приложением (либо приглашение войти), ниже группы:
- * интересы, настройки, управление для модератора и администратора. Выход — в самом низу
+ * архив поездок, интересы, настройки, управление для модератора и администратора. Выход — в самом низу
  * и неброский: это редкое действие, спорить с остальными оно не должно.
  */
 @Composable
 internal fun ProfileTab(
+    onArchive: () -> Unit,
     onModeratorPanel: () -> Unit,
     onAdminPanel: () -> Unit,
     onSignIn: () -> Unit,
     model: ProfileViewModel = viewModel {
-        with(AppGraph.instance) { ProfileViewModel(auth, catalog, push, mapPreferences, session) }
+        with(AppGraph.instance) { ProfileViewModel(auth, catalog, push, mapPreferences, session, trips) }
     },
 ) {
     val state by model.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     MessageEffect(state.message, snackbar, model::messageShown)
+    TodayEffect(model, model::setToday)
     var choosingMapStyle by rememberSaveable { mutableStateOf(false) }
     var choosingReminderLead by rememberSaveable { mutableStateOf(false) }
     val user = state.user
 
     Scaffold(
-        topBar = { TopAppBar(title = { Text(stringResource(Res.string.tab_profile)) }) },
-        snackbarHost = { SnackbarHost(snackbar) },
+        topBar = { RouteHeader(stringResource(Res.string.tab_profile)) },
+        snackbarHost = { RouteSnackbarHost(snackbar) },
         contentWindowInsets = TabInsets,
     ) { padding ->
         Column(
@@ -289,100 +310,100 @@ internal fun ProfileTab(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+                .padding(top = 4.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             if (user == null) GuestHeader(onSignIn) else AccountHeader(user)
 
-            SettingsGroup(stringResource(Res.string.profile_interests), stringResource(Res.string.profile_interests_hint)) {
+            RowGroup(stringResource(Res.string.tab_trips)) {
+                RouteRow(
+                    title = stringResource(Res.string.archive_title),
+                    onClick = onArchive,
+                    icon = RouteIcons.Archive,
+                    tile = true,
+                    arrow = true,
+                    trailing = { if (state.archivedCount > 0) Text("${state.archivedCount}", style = RouteText.t4Bold) },
+                )
+            }
+
+            RowGroup(stringResource(Res.string.profile_interests), stringResource(Res.string.profile_interests_hint)) {
                 Interests(state, model)
             }
 
-            SettingsGroup(stringResource(Res.string.profile_settings)) {
+            RowGroup(stringResource(Res.string.profile_settings)) {
                 // Напоминает сервер по расписанию поездки, поэтому у гостя напоминаний нет.
                 if (state.pushAvailable && user != null) {
                     val requestPermission = rememberNotificationPermissionRequest { granted ->
                         if (granted) model.setPush(true) else model.onNotificationsDenied()
                     }
-                    SettingsRow(
-                        icon = Icons.Default.Notifications,
+                    RouteSwitchRow(
                         title = stringResource(Res.string.profile_reminders),
+                        checked = state.pushEnabled,
+                        onChange = { wanted -> if (wanted) requestPermission() else model.setPush(false) },
                         subtitle = stringResource(
                             Res.string.profile_reminders_when, formatDuration(state.reminderLeadMin),
                         ),
-                        trailing = {
-                            Switch(
-                                checked = state.pushEnabled,
-                                onCheckedChange = { wanted -> if (wanted) requestPermission() else model.setPush(false) },
-                                enabled = !state.pushBusy,
-                            )
-                        },
+                        icon = RouteIcons.Bell,
+                        enabled = !state.pushBusy,
                     )
-                    RowDivider()
                     // Срок выбирают, когда напоминания включены: у выключенных настраивать нечего.
                     if (state.pushEnabled) {
-                        SettingsRow(
-                            icon = ClockIcon,
+                        RouteRow(
                             title = stringResource(Res.string.profile_reminder_lead),
+                            onClick = { choosingReminderLead = true },
                             subtitle = stringResource(
                                 Res.string.reminder_lead_option, formatDuration(state.reminderLeadMin),
                             ),
-                            onClick = { choosingReminderLead = true },
+                            icon = RouteIcons.Clock,
+                            tile = true,
                             enabled = !state.pushBusy,
+                            arrow = true,
                         )
-                        RowDivider()
                     }
                 }
-                SettingsRow(
-                    icon = MapIcon,
+                RouteRow(
                     title = stringResource(Res.string.map_style),
-                    subtitle = stringResource(state.mapStyle.title),
                     onClick = { choosingMapStyle = true },
+                    subtitle = stringResource(state.mapStyle.title),
+                    icon = RouteIcons.Map,
+                    tile = true,
+                    arrow = true,
                 )
             }
 
             // Раздел видят только те, кому роль даёт права: модератор — свою панель,
             // администратор — обе.
             if (user != null && user.canEditCatalog) {
-                SettingsGroup(stringResource(Res.string.profile_management)) {
-                    SettingsRow(
-                        icon = Icons.Default.Edit,
+                RowGroup(stringResource(Res.string.profile_management)) {
+                    RouteRow(
                         title = stringResource(Res.string.profile_moderator_panel),
-                        subtitle = stringResource(Res.string.profile_moderator_panel_hint),
                         onClick = onModeratorPanel,
-                        tint = MaterialTheme.colorScheme.tertiary,
+                        subtitle = stringResource(Res.string.profile_moderator_panel_hint),
+                        icon = RouteIcons.Edit,
+                        tile = true,
+                        arrow = true,
                     )
                     if (user.isAdmin) {
-                        RowDivider()
-                        SettingsRow(
-                            icon = Icons.Default.Settings,
+                        RouteRow(
                             title = stringResource(Res.string.profile_admin_panel),
-                            subtitle = stringResource(Res.string.profile_admin_panel_hint),
                             onClick = onAdminPanel,
-                            tint = MaterialTheme.colorScheme.tertiary,
+                            subtitle = stringResource(Res.string.profile_admin_panel_hint),
+                            icon = RouteIcons.Settings,
+                            tile = true,
+                            arrow = true,
                         )
                     }
                 }
             }
 
             if (user != null) {
-                TextButton(
+                RouteTextButton(
+                    text = stringResource(Res.string.profile_logout),
                     onClick = { model.logout() },
+                    modifier = Modifier.padding(horizontal = ScreenPadding),
+                    danger = true,
                     enabled = !state.loggingOut,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.ExitToApp,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Text(
-                        stringResource(Res.string.profile_logout),
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(start = 8.dp),
-                    )
-                }
+                )
             }
         }
     }
@@ -392,35 +413,26 @@ internal fun ProfileTab(
     }
 
     if (choosingReminderLead) {
-        AlertDialog(
-            onDismissRequest = { choosingReminderLead = false },
-            title = { Text(stringResource(Res.string.profile_reminder_lead)) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
-                    for (minutes in REMINDER_LEAD_OPTIONS) {
-                        ListItem(
-                            headlineContent = {
-                                Text(stringResource(Res.string.reminder_lead_option, formatDuration(minutes)))
-                            },
-                            leadingContent = {
-                                RadioButton(selected = minutes == state.reminderLeadMin, onClick = null)
-                            },
-                            colors = dialogListItemColors(),
-                            modifier = Modifier.clickable {
-                                choosingReminderLead = false
-                                model.setReminderLead(minutes)
-                            },
-                        )
-                    }
+        val close = { choosingReminderLead = false }
+        RouteDialog(
+            title = stringResource(Res.string.profile_reminder_lead),
+            onDismiss = close,
+            confirm = null,
+            dismiss = DialogAction(stringResource(Res.string.action_cancel), onClick = close),
+        ) {
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (minutes in REMINDER_LEAD_OPTIONS) {
+                    RouteOption(
+                        title = stringResource(Res.string.reminder_lead_option, formatDuration(minutes)),
+                        selected = minutes == state.reminderLeadMin,
+                        onClick = {
+                            close()
+                            model.setReminderLead(minutes)
+                        },
+                    )
                 }
-            },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { choosingReminderLead = false }) {
-                    Text(stringResource(Res.string.action_cancel))
-                }
-            },
-        )
+            }
+        }
     }
 
     if (choosingMapStyle) {
@@ -438,50 +450,36 @@ internal fun ProfileTab(
     }
 }
 
-/** Шапка вошедшего: кружок с первой буквой имени, имя, почта и роль, если она даёт права. */
+/** Группа экрана настроек: заголовок, необязательное пояснение и строки до краёв экрана. */
+@Composable
+internal fun RowGroup(title: String, hint: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SectionTitle(title, Modifier.padding(horizontal = ScreenPadding), hint)
+        Column(Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+/** Шапка вошедшего: плитка с первой буквой имени, имя, почта и роль, если она даёт права. */
 @Composable
 private fun AccountHeader(user: User) {
-    HeaderCard {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Box(
-                modifier = Modifier.size(56.dp).background(MaterialTheme.colorScheme.primary, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    user.displayName.trim().take(1).uppercase(),
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = MaterialTheme.colorScheme.onPrimary,
-                )
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    user.displayName,
-                    style = MaterialTheme.typography.titleLarge,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    user.email,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                // У обычного пользователя роль не показывается: сообщать ему нечего.
-                user.knownRole?.takeIf { it != UserRole.User }?.let { role ->
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.tertiary,
-                        contentColor = MaterialTheme.colorScheme.onTertiary,
-                        modifier = Modifier.padding(top = 6.dp),
-                    ) {
-                        Text(
-                            stringResource(role.title),
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                        )
-                    }
-                }
+    val colors = LocalRouteColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenPadding),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        Box(
+            modifier = Modifier.size(48.dp).background(colors.act, RouteShapes.Card),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(user.displayName.trim().take(1).uppercase(), style = RouteText.t2, color = colors.onAct)
+        }
+        Column(Modifier.weight(1f)) {
+            RouteTitle(user.displayName, style = RouteText.t3)
+            Text(user.email, style = RouteText.t5, color = colors.mut)
+            // У обычного пользователя роль не показывается: сообщать ему нечего.
+            user.knownRole?.takeIf { it != UserRole.User }?.let { role ->
+                Text(stringResource(role.title), style = RouteText.t5Bold)
             }
         }
     }
@@ -490,46 +488,26 @@ private fun AccountHeader(user: User) {
 /** Шапка гостя: входить необязательно, но только вход сохранит поездки вне устройства. */
 @Composable
 private fun GuestHeader(onSignIn: () -> Unit) {
-    HeaderCard {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Icon(
-                    Icons.Default.AccountCircle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(40.dp),
-                )
-                Text(stringResource(Res.string.profile_guest_title), style = MaterialTheme.typography.titleLarge)
-            }
-            Text(
-                stringResource(Res.string.profile_guest_hint),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
-            )
-            // Единственная залитая кнопка на экране: главное действие для гостя.
-            Button(onClick = onSignIn, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(Res.string.profile_sign_in))
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeaderCard(content: @Composable () -> Unit) {
-    Surface(
-        shape = CardShape,
-        color = MaterialTheme.colorScheme.primaryContainer,
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        modifier = Modifier.fillMaxWidth(),
+    val colors = LocalRouteColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = ScreenPadding)
+            .background(colors.soft, RouteShapes.Card)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.padding(20.dp)) { content() }
+        RouteTitle(stringResource(Res.string.profile_guest_title), style = RouteText.t3)
+        Hint(stringResource(Res.string.profile_guest_hint))
+        // Единственная залитая кнопка на экране: главное действие для гостя.
+        RouteButton(stringResource(Res.string.profile_sign_in), onSignIn, Modifier.fillMaxWidth())
     }
 }
 
 @Composable
 private fun Interests(state: ProfileState, model: ProfileViewModel) {
     val categories = state.categories.value
-    Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+    Box(Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) {
         if (categories.isNullOrEmpty()) {
             SkeletonOrProblem(
                 problem = categoriesProblem(state.categories, model::loadCategories),

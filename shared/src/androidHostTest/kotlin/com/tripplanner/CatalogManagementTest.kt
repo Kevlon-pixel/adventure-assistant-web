@@ -17,6 +17,8 @@ import com.tripplanner.model.TokenPair
 import com.tripplanner.model.User
 import com.tripplanner.ui.formatCoordinates
 import com.tripplanner.ui.PlaceForm
+import com.tripplanner.ui.popularityAbove
+import com.tripplanner.ui.popularityBelow
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.engine.mock.toByteArray
@@ -120,6 +122,19 @@ class CatalogManagementTest {
         assertEquals(45, draft(visitMinutes = "45").visitDurationMin)
         assertNull(draft(visitMinutes = "90").visitDurationMin)
         assertNull(draft(visitMinutes = "").visitDurationMin)
+    }
+
+    /** Известность меняется шагами по 5: значение не из ряда сначала встаёт на ближайшее. */
+    @Test
+    fun popularityMovesByStepsWithinBounds() {
+        assertEquals(0.35f, popularityAbove(0.3f))
+        assertEquals(0.25f, popularityBelow(0.3f))
+        assertEquals(0.4f, popularityAbove(0.37f))
+        assertEquals(0.35f, popularityBelow(0.37f))
+        assertEquals(1f, popularityAbove(0.98f))
+        assertNull(popularityAbove(1f))
+        assertEquals(0f, popularityBelow(0.02f))
+        assertNull(popularityBelow(0f))
     }
 
     @Test

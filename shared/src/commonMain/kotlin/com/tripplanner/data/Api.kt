@@ -8,6 +8,7 @@ import com.tripplanner.model.Category
 import com.tripplanner.model.CategoryCreate
 import com.tripplanner.model.CategoryUpdate
 import com.tripplanner.model.City
+import com.tripplanner.model.Country
 import com.tripplanner.model.Destination
 import com.tripplanner.model.DeviceRegistration
 import com.tripplanner.model.EditJson
@@ -118,12 +119,19 @@ class Api(private val session: SessionStore, private val http: HttpClient = crea
         limit: Int,
         offset: Int,
         area: MapArea? = null,
+        near: Destination? = null,
     ): PlacePage = call(HttpMethod.Get, "/places", auth = false) {
         if (!query.isNullOrBlank()) parameter("q", query.trim())
         if (categories.isNotEmpty()) parameter("categories", categories.joinToString(","))
         if (city != null) parameter("city", city)
         // Только места на участке карты; порядок по умолчанию — от самых известных.
         if (area != null) parameter("bbox", area.toBbox())
+        // Только места в круге города.
+        if (near != null) {
+            parameter("lat", near.lat)
+            parameter("lon", near.lon)
+            parameter("radius_m", near.radiusKm * 1000)
+        }
         parameter("limit", limit)
         parameter("offset", offset)
     }
@@ -132,10 +140,17 @@ class Api(private val session: SessionStore, private val http: HttpClient = crea
 
     // --- Направления поездок ---
 
-    /** Населённые пункты мира, название которых начинается с [query], — от крупных к мелким. */
-    suspend fun searchDestinations(query: String, limit: Int): List<Destination> =
+    suspend fun countries(): List<Country> = call(HttpMethod.Get, "/destinations/countries", auth = false)
+
+    /**
+     * Населённые пункты, название которых начинается с [query], — от крупных к мелким.
+     *
+     * @param country код страны; null — по всему миру
+     */
+    suspend fun searchDestinations(query: String, country: String?, limit: Int): List<Destination> =
         call(HttpMethod.Get, "/destinations/search", auth = false) {
             parameter("q", query)
+            if (country != null) parameter("country", country)
             parameter("limit", limit)
         }
 

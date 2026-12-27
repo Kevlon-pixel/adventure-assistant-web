@@ -5,6 +5,7 @@ import com.tripplanner.model.Category
 import com.tripplanner.model.CategoryCreate
 import com.tripplanner.model.CategoryUpdate
 import com.tripplanner.model.City
+import com.tripplanner.model.Destination
 import com.tripplanner.model.GeoPoint
 import com.tripplanner.model.Place
 import com.tripplanner.model.PlaceDraft
@@ -22,6 +23,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+
+/**
+ * Места города.
+ *
+ * @property saved связи нет: это места, сохранённые на устройстве, сразу все подходящие
+ */
+data class CityPlaces(val items: List<Place>, val total: Int, val saved: Boolean = false)
 
 /**
  * Каталог достопримечательностей и маршруты — всё, что считает сервер.
@@ -62,6 +71,54 @@ class CatalogRepository(
         withContext(io) { store.savePlaces(page.items) }
         return page
     }
+
+    /**
+     * Поиск в круге города [city]: его центр и радиус. По полю city у места искать нельзя — там бывает
+     * район или пригород. Без сети ищет среди мест этого города, которые приложение уже показывало.
+     */
+    suspend fun searchCity(
+        city: Destination,
+        query: String,
+        categories: Collection<String>,
+        limit: Int,
+        offset: Int,
+    ): CityPlaces {
+        val page = try {
+            api.places(query, categories, city = null, limit = limit, offset = offset, near = city)
+        } catch (e: NetworkException) {
+            // Сохранённое отдаётся одной страницей: продолжать им выдачу сервера нельзя.
+            if (offset > 0) throw e
+            val saved = withContext(io) { savedPlaces(city) }
+            if (saved.isEmpty()) throw e
+            val text = query.trim()
+            val found = saved.filter { place ->
+                (categories.isEmpty() || place.category in categories) &&
+                    (place.name.contains(text, ignoreCase = true) ||
+                        place.description?.contains(text, ignoreCase = true) == true)
+            }
+            return CityPlaces(found, found.size, saved = true)
+        }
+        withContext(io) {
+            store.transaction {
+                store.savePlaces(page.items)
+                val ids = savedIds(city) + page.items.map { it.id }
+                store.putValue(cityKey(city), AppJson.encodeToString(idsSerializer, ids.distinct()))
+            }
+        }
+        return CityPlaces(page.items, page.total)
+    }
+
+    /** Сохранённые места города в том же порядке, что у сервера: от самых известных. */
+    private fun savedPlaces(city: Destination): List<Place> = savedIds(city)
+        .mapNotNull(store::place)
+        .filter { it.isPublished }
+        .sortedWith(compareByDescending(Place::popularity).thenBy(Place::name))
+
+    private fun savedIds(city: Destination): List<String> = store.value(cityKey(city))
+        ?.let { runCatching { AppJson.decodeFromString(idsSerializer, it) }.getOrNull() }
+        .orEmpty()
+
+    private fun cityKey(city: Destination): String = KEY_CITY_PLACES + city.key
 
     /**
      * Места на участке карты, от самых известных; не больше [limit]. В ответе есть общее число
@@ -169,6 +226,11 @@ class CatalogRepository(
     private companion object {
         const val KEY_CATEGORIES = "categories"
         const val KEY_CITIES = "cities"
+
+        /** Начало ключа, под которым лежат id мест города, показанных приложением. */
+        const val KEY_CITY_PLACES = "city_places:"
+
+        val idsSerializer = ListSerializer(String.serializer())
 
         /** Сколько точек сервер принимает в одном маршруте. */
         const val MAX_ROUTE_POINTS = 50

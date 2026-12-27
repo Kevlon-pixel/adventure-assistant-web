@@ -1,5 +1,6 @@
 package com.tripplanner.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -9,12 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +17,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -32,6 +29,11 @@ import com.tripplanner.res.photo
 import com.tripplanner.res.photo_from_gallery
 import com.tripplanner.res.photo_remove
 import com.tripplanner.res.photo_take
+import com.tripplanner.ui.kit.LocalRouteColors
+import com.tripplanner.ui.kit.RouteIcon
+import com.tripplanner.ui.kit.RouteIconButton
+import com.tripplanner.ui.kit.RouteIcons
+import com.tripplanner.ui.kit.RouteShapes
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.FileKitMode
 import io.github.vinceglb.filekit.dialogs.FileKitType
@@ -57,12 +59,8 @@ fun PhotoButtons(enabled: Boolean, onPicked: (files: List<PlatformFile>, fromCam
     val camera = rememberCameraPickerLauncher { photo ->
         if (photo != null) onPicked(listOf(photo), true)
     }
-    IconButton(onClick = { gallery.launch() }, enabled = enabled) {
-        Icon(PhotoIcon, contentDescription = stringResource(Res.string.photo_from_gallery))
-    }
-    IconButton(onClick = { camera.launch() }, enabled = enabled) {
-        Icon(CameraIcon, contentDescription = stringResource(Res.string.photo_take))
-    }
+    RouteIconButton(RouteIcons.Photo, stringResource(Res.string.photo_from_gallery), { gallery.launch() }, enabled = enabled)
+    RouteIconButton(RouteIcons.Camera, stringResource(Res.string.photo_take), { camera.launch() }, enabled = enabled)
 }
 
 /**
@@ -82,7 +80,7 @@ fun PhotoStrip(
     onRemove: ((String) -> Unit)? = null,
     loading: Boolean = false,
 ) {
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RouteShapes.Control
     LazyRow(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(photos, key = { it }) { photo ->
             Box(Modifier.size(size)) {
@@ -104,16 +102,16 @@ fun PhotoStrip(
                             .padding(4.dp),
                         contentAlignment = Alignment.TopEnd,
                     ) {
-                        // Тёмная подложка под крестиком: он должен читаться на любом снимке.
+                        // Подложка под крестиком: он должен читаться на любом снимке.
                         Box(
-                            modifier = Modifier.size(24.dp).background(Color.Black.copy(alpha = 0.55f), CircleShape),
+                            modifier = Modifier.size(28.dp).background(LocalRouteColors.current.bg, RouteShapes.MenuItem),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = stringResource(Res.string.photo_remove),
-                                tint = Color.White,
-                                modifier = Modifier.size(16.dp),
+                            RouteIcon(
+                                RouteIcons.Close,
+                                stringResource(Res.string.photo_remove),
+                                size = 20.dp,
+                                tint = LocalRouteColors.current.ink,
                             )
                         }
                     }

@@ -311,7 +311,7 @@ class ViewModelTest {
     fun savedTripClosesTheForm() = runTest(dispatcher) {
         val env = Env { _, _ -> null }.apply { signIn() }
         val id = env.trips.saveTrip(null, "Отпуск", null, LocalDate(2027, 5, 1), LocalDate(2027, 5, 1))
-        val model = TripEditViewModel(id, env.trips).tracked()
+        val model = TripEditViewModel(id, env.trips, today = LocalDate(2026, 12, 1)).tracked()
         assertFalse(model.state.value.canSave)
         assertEquals("Отпуск", model.await { it.ready }.title)
 
@@ -330,7 +330,7 @@ class ViewModelTest {
     fun tripFormKeepsServerLimits() = runTest(dispatcher) {
         val env = Env { _, _ -> null }.apply { signIn() }
         val id = env.trips.saveTrip(null, "Отпуск", null, LocalDate(2027, 1, 1), LocalDate(2027, 1, 1))
-        val model = TripEditViewModel(id, env.trips).tracked()
+        val model = TripEditViewModel(id, env.trips, today = LocalDate(2026, 12, 1)).tracked()
         model.await { it.ready }
 
         model.setTitle("я".repeat(250))
@@ -350,7 +350,7 @@ class ViewModelTest {
         val env = Env { _, _ -> null }.apply { signIn() }
         env.trips.saveTrip(null, "Калининград", null, LocalDate(2027, 5, 1), LocalDate(2027, 5, 1))
         val model = ProfileViewModel(
-            env.auth, env.catalog, env.push, MapPreferences(MapSettings()), env.session,
+            env.auth, env.catalog, env.push, MapPreferences(MapSettings()), env.session, env.trips,
         ).tracked()
 
         model.logout()

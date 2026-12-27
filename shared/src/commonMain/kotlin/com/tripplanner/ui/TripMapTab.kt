@@ -1,30 +1,29 @@
 package com.tripplanner.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ElevatedAssistChip
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -33,7 +32,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
@@ -68,21 +73,37 @@ import com.tripplanner.res.offline_saved_title
 import com.tripplanner.res.offline_update
 import com.tripplanner.res.route_failed
 import com.tripplanner.res.route_source_fix
-import com.tripplanner.res.route_summary
-import com.tripplanner.res.route_summary_approximate
 import com.tripplanner.res.trip_start_marker
 import com.tripplanner.ui.base.UiText
 import com.tripplanner.ui.base.resolve
+import com.tripplanner.ui.kit.CityColors
+import com.tripplanner.ui.kit.DialogAction
+import com.tripplanner.ui.kit.IconButtonKind
+import com.tripplanner.ui.kit.LARGE_TEXT
+import com.tripplanner.ui.kit.LocalRouteColors
+import com.tripplanner.ui.kit.RouteBanner
+import com.tripplanner.ui.kit.RouteChip
+import com.tripplanner.ui.kit.RouteDialog
+import com.tripplanner.ui.kit.RouteIcon
+import com.tripplanner.ui.kit.RouteIconButton
+import com.tripplanner.ui.kit.RouteIcons
+import com.tripplanner.ui.kit.RouteShapes
+import com.tripplanner.ui.kit.RouteSpinner
+import com.tripplanner.ui.kit.RouteText
+import com.tripplanner.ui.kit.ScreenPadding
+import com.tripplanner.ui.kit.withHardSpaces
+import kotlinx.coroutines.flow.map
 import org.jetbrains.compose.resources.stringResource
+import org.maplibre.compose.expressions.dsl.const
 
 /** Карта выбранного дня: точка старта, пронумерованные места, линия маршрута и сохранение карты для работы без сети. */
 @Composable
-internal fun MapTab(state: TripState, model: TripViewModel, onOpenPlace: (String) -> Unit) {
+internal fun MapTab(state: TripState, colors: CityColors, model: TripViewModel, onOpenPlace: (String) -> Unit) {
     val items = state.dayItems.orEmpty()
     val start = state.dayStart
     val startLabel = stringResource(Res.string.trip_start_marker)
     val markers = remember(items, start, startLabel) {
-        listOfNotNull(start?.let { MapMarker(START_MARKER, it.lat, it.lon, label = startLabel) }) +
+        listOfNotNull(start?.let { MapMarker(START_MARKER, it.lat, it.lon, label = startLabel, kind = MarkerKind.Start) }) +
             items.mapIndexedNotNull { index, planned ->
                 // Идентификатор маркера — id места: по нажатию открывается его карточка.
                 planned.point()?.let { MapMarker(planned.place?.id ?: planned.item.id, it.lat, it.lon, label = "${index + 1}") }
@@ -96,51 +117,46 @@ internal fun MapTab(state: TripState, model: TripViewModel, onOpenPlace: (String
         } + state.starts.map { MapMarker(START_MARKER, it.lat, it.lon) }
     }
     val route = state.route
+    val shown = route.shown
 
     Column(Modifier.fillMaxSize()) {
-        // С крупным шрифтом итог маршрута рядом со способами передвижения не помещается — он уходит на вторую строку.
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            itemVerticalAlignment = Alignment.CenterVertically,
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(start = ScreenPadding, top = 8.dp, end = ScreenPadding, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            for (option in TravelProfile.entries) {
-                FilterChip(
-                    selected = option == state.profile,
-                    onClick = { model.setProfile(option) },
-                    label = { Text(stringResource(option.title)) },
-                )
+            FlowRow(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (option in TravelProfile.entries) {
+                    RouteChip(
+                        text = stringResource(option.title),
+                        selected = option == state.profile,
+                        onClick = { model.setProfile(option) },
+                        role = Role.RadioButton,
+                    )
+                }
             }
             when (route) {
-                is RouteState.Ready -> MetaPill(
-                    icon = ClockIcon,
-                    text = stringResource(
-                        // Сервер остался без маршрутизатора и соединил точки отрезками.
-                        if (route.route.approximate) Res.string.route_summary_approximate else Res.string.route_summary,
-                        formatDistance(route.route.distanceM),
-                        formatDurationSeconds(route.route.durationS),
-                    ),
-                )
-                RouteState.Loading -> Skeleton { Bone(Modifier.width(140.dp).height(32.dp), CircleShape) }
-                // Причина с кнопкой рядом со способами передвижения не поместится — она строкой ниже.
-                is RouteState.Failed, RouteState.None -> Unit
+                is RouteState.Ready -> if (shown != null) {
+                    Column {
+                        val text = roadText(shown.distanceM, shown.durationS, shown.approximate)
+                        Text(text.withHardSpaces(), style = RouteText.t4Bold)
+                        shown.attribution?.takeIf { it.isNotBlank() }?.let { RouteSource(it) }
+                    }
+                }
+                RouteState.Loading -> Skeleton { Bone(Modifier.width(140.dp).height(20.dp)) }
+                is RouteState.Failed -> RouteFailure(route.reason, model::retryRoute)
+                RouteState.None -> Unit
             }
         }
-        if (route is RouteState.Failed) {
-            RouteFailure(route.reason, model::retryRoute, Modifier.padding(start = 16.dp, end = 4.dp, bottom = 4.dp))
-        }
-        (route as? RouteState.Ready)?.route?.attribution?.takeIf { it.isNotBlank() }?.let {
-            RouteSource(it, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
-        }
-        Box(Modifier.fillMaxSize()) {
+        BoxWithConstraints(Modifier.fillMaxSize()) {
             PlannerMap(
                 markers = markers,
-                route = (route as? RouteState.Ready)?.route?.geometry?.coordinates,
+                route = shown?.geometry?.coordinates,
                 area = remember(state.trip, state.day) { state.dayCityArea },
                 // Сохранённая карта без сети рисуется только в том виде, в котором скачана;
                 // пока новая не готова, это вид прежней.
                 style = state.offlineMap.style ?: LocalMapStyle.current,
                 modifier = Modifier.fillMaxSize(),
+                colors = colors,
                 onMarkerClick = { id -> if (id in placeIds) onOpenPlace(id) },
             )
             // Пока в поездке нет ни городов, ни точек с координатами, сохранять нечего.
@@ -151,7 +167,8 @@ internal fun MapTab(state: TripState, model: TripViewModel, onOpenPlace: (String
                     needs = needs,
                     preview = tripMarkers,
                     model = model,
-                    modifier = Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = 4.dp),
+                    iconOnly = maxWidth < 340.dp || LocalDensity.current.fontScale >= LARGE_TEXT,
+                    modifier = Modifier.align(Alignment.TopStart).padding(12.dp),
                 )
             }
         }
@@ -166,17 +183,15 @@ internal val TripState.dayCityArea: MapArea?
 @Composable
 private fun RouteSource(attribution: String, modifier: Modifier = Modifier) {
     val fix = stringResource(Res.string.route_source_fix)
-    val links = TextLinkStyles(
-        SpanStyle(color = MaterialTheme.colorScheme.primary, textDecoration = TextDecoration.Underline),
-    )
+    val links = TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline))
     Text(
         buildAnnotatedString {
             withLink(LinkAnnotation.Url(OSM_COPYRIGHT_URL, links)) { append(attribution) }
-            append(" · ")
-            withLink(LinkAnnotation.Url(OSM_FIX_URL, links)) { append(fix) }
+            append(", ")
+            withLink(LinkAnnotation.Url(OSM_FIX_URL, links)) { append(fix.replaceFirstChar { it.lowercase() }) }
         },
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = RouteText.t5,
+        color = LocalRouteColors.current.mut,
         modifier = modifier,
     )
 }
@@ -184,24 +199,26 @@ private fun RouteSource(attribution: String, modifier: Modifier = Modifier) {
 /** Почему маршрут не построен, и кнопка повтора. */
 @Composable
 internal fun RouteFailure(reason: UiText, onRetry: () -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            stringResource(Res.string.route_failed, reason.resolve()),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.weight(1f),
-        )
-        TextButton(onClick = onRetry) { Text(stringResource(Res.string.action_retry)) }
-    }
+    RouteBanner(
+        text = stringResource(Res.string.route_failed, reason.resolve()),
+        icon = RouteIcons.Offline,
+        modifier = modifier,
+        action = stringResource(Res.string.action_retry) to onRetry,
+    )
 }
 
-/** Поверх карты: сохранить карту поездки для работы без сети, ход загрузки, удаление. */
+/**
+ * Поверх карты: сохранить карту поездки для работы без сети, ход загрузки, удаление.
+ *
+ * @param iconOnly карта узкая: у кнопки «Скачать карту» остаётся только значок
+ */
 @Composable
 private fun OfflineMapControl(
     state: OfflineMapState,
     needs: List<MapArea>,
     preview: List<MapMarker>,
     model: TripViewModel,
+    iconOnly: Boolean,
     modifier: Modifier = Modifier,
 ) {
     var confirmingRemoval by remember { mutableStateOf(false) }
@@ -212,46 +229,56 @@ private fun OfflineMapControl(
 
     // Начатую и брошенную загрузку можно и продолжить, и стереть.
     val removeChip = @Composable {
-        MapChip(stringResource(Res.string.action_delete), Icons.Default.Delete) { confirmingRemoval = true }
+        MapChip(stringResource(Res.string.action_delete), RouteIcons.Delete) { confirmingRemoval = true }
     }
 
-    FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    FlowRow(
+        modifier,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         when (state) {
             OfflineMapState.Unknown -> Unit
-            OfflineMapState.NotSaved -> MapChip(stringResource(Res.string.offline_download), DownloadIcon) {
-                choosingStyle = true
-            }
-            is OfflineMapState.Downloading -> ElevatedAssistChip(
-                onClick = { confirmingRemoval = true },
-                label = { Text(stringResource(Res.string.offline_downloading, state.percent)) },
-                leadingIcon = {
-                    CircularProgressIndicator(
-                        progress = { state.fraction },
-                        modifier = Modifier.size(CHIP_ICON),
-                        strokeWidth = 2.dp,
+            OfflineMapState.NotSaved -> {
+                val label = stringResource(Res.string.offline_download)
+                if (iconOnly) {
+                    RouteIconButton(
+                        RouteIcons.Download,
+                        label,
+                        { choosingStyle = true },
+                        Modifier.border(2.dp, LocalRouteColors.current.line, RouteShapes.Control),
+                        kind = IconButtonKind.Surface,
                     )
-                },
-                trailingIcon = {
-                    Icon(Icons.Default.Close, stringResource(Res.string.offline_cancel), Modifier.size(CHIP_ICON))
-                },
-            )
+                } else {
+                    MapChip(label, RouteIcons.Download) { choosingStyle = true }
+                }
+            }
+            is OfflineMapState.Downloading -> MapChip(
+                label = stringResource(Res.string.offline_downloading, state.percent),
+                icon = null,
+                action = stringResource(Res.string.offline_cancel),
+            ) { confirmingRemoval = true }
             is OfflineMapState.Paused -> {
-                MapChip(stringResource(Res.string.offline_resume, state.percent), DownloadIcon, model::resumeMapDownload)
+                MapChip(
+                    stringResource(Res.string.offline_resume, state.percent),
+                    RouteIcons.Download,
+                    onClick = model::resumeMapDownload,
+                )
                 removeChip()
             }
             is OfflineMapState.Saved -> {
-                MapChip(stringResource(Res.string.offline_saved, formatBytes(state.bytes)), Icons.Default.Check) {
+                MapChip(stringResource(Res.string.offline_saved, formatBytes(state.bytes)), RouteIcons.Check) {
                     choosingStyle = true
                 }
                 // В поездку добавили место или город за границей сохранённых участков.
                 if (outdated) {
-                    MapChip(stringResource(Res.string.offline_update), Icons.Default.Refresh) {
+                    MapChip(stringResource(Res.string.offline_update), RouteIcons.Refresh) {
                         model.downloadMap(state.style ?: defaultStyle)
                     }
                 }
             }
             is OfflineMapState.Failed -> {
-                MapChip(stringResource(Res.string.offline_failed), Icons.Default.Refresh, model::resumeMapDownload)
+                MapChip(stringResource(Res.string.offline_failed), RouteIcons.Refresh, onClick = model::resumeMapDownload)
                 removeChip()
             }
         }
@@ -287,42 +314,48 @@ private fun OfflineMapControl(
     // Пока окно открыто, карта могла скачаться: отменять уже нечего.
     if (confirmingRemoval && saved == null) {
         val cancelling = state is OfflineMapState.Downloading || state.hasPrevious
-        AlertDialog(
-            onDismissRequest = { confirmingRemoval = false },
-            title = {
-                Text(
-                    stringResource(if (cancelling) Res.string.offline_cancel_title else Res.string.offline_remove_title),
-                )
+        RouteDialog(
+            title = stringResource(if (cancelling) Res.string.offline_cancel_title else Res.string.offline_remove_title),
+            text = stringResource(
+                if (state.hasPrevious) Res.string.offline_cancel_keeps_text else Res.string.offline_remove_text,
+            ),
+            onDismiss = { confirmingRemoval = false },
+            confirm = DialogAction(
+                stringResource(if (cancelling) Res.string.offline_cancel_confirm else Res.string.action_delete),
+                danger = true,
+            ) {
+                confirmingRemoval = false
+                model.cancelMapDownload()
             },
-            text = {
-                Text(
-                    stringResource(
-                        if (state.hasPrevious) Res.string.offline_cancel_keeps_text else Res.string.offline_remove_text,
-                    ),
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmingRemoval = false
-                    model.cancelMapDownload()
-                }) {
-                    Text(stringResource(if (cancelling) Res.string.offline_cancel_confirm else Res.string.action_delete))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmingRemoval = false }) { Text(stringResource(Res.string.action_back)) }
-            },
+            dismiss = DialogAction(stringResource(Res.string.action_back)) { confirmingRemoval = false },
         )
     }
 }
 
+/**
+ * Кнопка поверх карты.
+ *
+ * @param icon null — загрузка идёт: вместо значка кольцо, справа крестик
+ * @param action что делает нажатие, если это не ясно из подписи
+ */
 @Composable
-private fun MapChip(label: String, icon: ImageVector, onClick: () -> Unit) {
-    ElevatedAssistChip(
-        onClick = onClick,
-        label = { Text(label) },
-        leadingIcon = { Icon(icon, contentDescription = null, Modifier.size(CHIP_ICON)) },
-    )
+private fun MapChip(label: String, icon: ImageVector?, action: String? = null, onClick: () -> Unit) {
+    val colors = LocalRouteColors.current
+    Row(
+        modifier = Modifier
+            .heightIn(min = 44.dp)
+            .clip(RouteShapes.Control)
+            .background(colors.bg)
+            .border(2.dp, colors.line, RouteShapes.Control)
+            .clickable(onClickLabel = action, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon == null) RouteSpinner(size = CHIP_ICON) else RouteIcon(icon, null, size = CHIP_ICON)
+        Text(label.withHardSpaces(), Modifier.weight(1f, fill = false), style = RouteText.t4Bold)
+        if (icon == null) RouteIcon(RouteIcons.Close, action, size = CHIP_ICON)
+    }
 }
 
 private val CHIP_ICON = 18.dp

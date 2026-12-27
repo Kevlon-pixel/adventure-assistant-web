@@ -1,5 +1,6 @@
 package com.tripplanner.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,7 +9,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
@@ -19,37 +19,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -58,20 +42,25 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import com.tripplanner.model.Destination
 import com.tripplanner.res.Res
 import com.tripplanner.res.action_close
 import com.tripplanner.res.action_retry
 import com.tripplanner.res.where_add
+import com.tripplanner.res.where_add_more
 import com.tripplanner.res.where_added
 import com.tripplanner.res.where_city_down
 import com.tripplanner.res.where_city_remove
@@ -79,11 +68,11 @@ import com.tripplanner.res.where_city_up
 import com.tripplanner.res.where_full
 import com.tripplanner.res.where_hint
 import com.tripplanner.res.where_map_failed
-import com.tripplanner.res.where_more
 import com.tripplanner.res.where_nearest
 import com.tripplanner.res.where_nearest_to
 import com.tripplanner.res.where_nothing
 import com.tripplanner.res.where_nothing_hint
+import com.tripplanner.res.where_nothing_in_country
 import com.tripplanner.res.where_pick_failed
 import com.tripplanner.res.where_search
 import com.tripplanner.res.where_search_failed
@@ -97,25 +86,51 @@ import com.tripplanner.res.where_unnamed_hint
 import com.tripplanner.res.where_unnamed_name
 import com.tripplanner.ui.base.UiText
 import com.tripplanner.ui.base.resolve
+import com.tripplanner.ui.kit.ButtonKind
+import com.tripplanner.ui.kit.CityColors
+import com.tripplanner.ui.kit.CountryFlag
+import com.tripplanner.ui.kit.LocalRouteColors
+import com.tripplanner.ui.kit.NumberDisc
+import com.tripplanner.ui.kit.OnSign
+import com.tripplanner.ui.kit.PinnedBar
+import com.tripplanner.ui.kit.RouteButton
+import com.tripplanner.ui.kit.RouteField
+import com.tripplanner.ui.kit.RouteIconButton
+import com.tripplanner.ui.kit.RouteIcons
+import com.tripplanner.ui.kit.RouteSearch
+import com.tripplanner.ui.kit.RouteShapes
+import com.tripplanner.ui.kit.RouteSpinner
+import com.tripplanner.ui.kit.RouteText
+import com.tripplanner.ui.kit.RouteTextButton
+import com.tripplanner.ui.kit.RouteTitle
+import com.tripplanner.ui.kit.ScreenPadding
+import com.tripplanner.ui.kit.bottomLine
+import com.tripplanner.ui.kit.isHugeText
 import org.jetbrains.compose.resources.stringResource
 
 /** Ширина боковой панели, когда экран повёрнут: карта занимает остальное. */
 internal val WIZARD_SIDE_WIDTH = 380.dp
-private val SheetRadius = 28.dp
 
-/** Список городов не должен закрывать карту: дальше он прокручивается. */
-private val CITIES_MAX_HEIGHT = 208.dp
+/** Список городов не должен закрывать карту: дальше он прокручивается. На узком экране она и так мала. */
+private val CITIES_MAX_HEIGHT = 176.dp
+private val NARROW_CITIES_MAX_HEIGHT = 88.dp
+
+/** То же с очень крупным шрифтом: видны строка города и край кнопки под ней. */
+private val HUGE_CITIES_MAX_HEIGHT = 148.dp
 
 /**
- * Шаг «Куда?»: карта мира, поверх неё — поиск, внизу — предложенный город либо уже выбранные.
+ * Шаг «Куда?» после выбора страны: карта, поверх неё — страна и поиск, внизу — предложенный город либо уже выбранные.
  * На повёрнутом экране всё это стоит сбоку от карты: иначе на неё не осталось бы высоты.
  */
 @Composable
 internal fun WhereStep(state: TripWizardState, model: TripWizardViewModel) {
+    if (state.whereStage != WhereStage.Map) return CountryStep(state, model)
     val density = LocalDensity.current
     var topHeight by remember { mutableIntStateOf(0) }
     var bottomHeight by remember { mutableIntStateOf(0) }
     val suggesting = state.query.isNotBlank()
+    val choosing = state.pick == null && state.cities.isNotEmpty()
+    val search = remember { FocusRequester() }
 
     @Composable
     fun map(insets: PaddingValues, modifier: Modifier) {
@@ -124,7 +139,8 @@ internal fun WhereStep(state: TripWizardState, model: TripWizardViewModel) {
         key(state.mapAttempt) {
             CityPickerMap(
                 cities = state.cities,
-                pick = state.pick?.point,
+                colors = state.cityPalette,
+                pick = state.pick,
                 camera = model.camera,
                 focus = state.focus,
                 insets = insets,
@@ -142,38 +158,43 @@ internal fun WhereStep(state: TripWizardState, model: TripWizardViewModel) {
 
     @Composable
     fun top(header: Boolean = true) {
-        if (header) WizardHeader(state, stringResource(Res.string.where_title), model::back)
-        SearchField(
+        if (header) {
+            WizardHeader(state, stringResource(Res.string.where_title), model::back)
+            ChosenCountry(state, onBack = model::openCountries, onCancel = model::resetCountry)
+        }
+        RouteSearch(
             value = state.query,
             onValueChange = model::search,
             placeholder = stringResource(Res.string.where_search),
-            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            modifier = Modifier.fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = if (header) 16.dp else 4.dp).heightIn(min = 52.dp),
+            modifier = Modifier.fillMaxWidth().searchPadding().focusRequester(search),
         )
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         if (maxWidth > maxHeight) {
+            // С открытой клавиатурой высоты едва хватает на поиск и сами подсказки.
+            val typing = WindowInsets.ime.getBottom(density) > 0
             Row {
-                Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, shadowElevation = 8.dp) {
+                Surface {
                     Column(
                         Modifier.width(WIZARD_SIDE_WIDTH).fillMaxHeight()
                             .windowInsetsPadding(
                                 WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start),
                             ),
                     ) {
-                        // С открытой клавиатурой высоты едва хватает на сами подсказки.
-                        top(header = !suggesting)
+                        top(header = !suggesting && !typing)
                         if (suggesting) {
                             Suggestions(state, model)
                         } else {
-                            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+                            Column(
+                                Modifier.weight(1f).verticalScroll(rememberScrollState())
+                                    .padding(horizontal = ScreenPadding, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
                                 WherePanel(state, model, scrolls = false)
+                                if (choosing) AddMoreButton(state, search::requestFocus)
                             }
-                            if (state.pick == null && state.cities.isNotEmpty()) {
-                                WizardNextButton(state, model::next, Modifier.padding(16.dp))
-                            }
+                            if (choosing && !typing) PinnedBar { WizardNextButton(state, model::next) }
                         }
                     }
                 }
@@ -187,14 +208,9 @@ internal fun WhereStep(state: TripWizardState, model: TripWizardViewModel) {
             with(density) {
                 map(PaddingValues(top = topHeight.toDp(), bottom = bottomHeight.toDp()), Modifier.fillMaxSize())
             }
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                shape = RoundedCornerShape(bottomStart = SheetRadius, bottomEnd = SheetRadius),
-                shadowElevation = 6.dp,
-                // Отступ клавиатуры снаружи: он ограничивает список подсказок, а не растягивает плашку.
-                modifier = Modifier.align(Alignment.TopCenter).imePadding(),
-            ) {
-                Column(Modifier.statusBarsPadding()) {
+            // Отступ клавиатуры снаружи: он ограничивает список подсказок, а не растягивает панель.
+            Surface(Modifier.align(Alignment.TopCenter).imePadding()) {
+                Column {
                     // Подсказки в высоту не входят: карта под ними двигаться не должна.
                     Column(Modifier.onSizeChanged { topHeight = it.height }) { top() }
                     if (suggesting) Suggestions(state, model)
@@ -202,16 +218,28 @@ internal fun WhereStep(state: TripWizardState, model: TripWizardViewModel) {
             }
             if (!suggesting) {
                 Surface(
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    shape = RoundedCornerShape(topStart = SheetRadius, topEnd = SheetRadius),
-                    shadowElevation = 12.dp,
-                    modifier = Modifier.align(Alignment.BottomCenter).imePadding()
-                        .onSizeChanged { bottomHeight = it.height },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        // Над клавиатурой нужно только поле названия точки, остальное закрыло бы поиск.
+                        .then(if (state.pick != null) Modifier.imePadding() else Modifier)
+                        .onSizeChanged { bottomHeight = it.height }
+                        // Поиск не закрывается: при крупном шрифте прокручивается содержимое, а кнопки остаются на месте.
+                        .heightIn(max = maxHeight - with(density) { topHeight.toDp() }),
                 ) {
-                    Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp)) {
-                        WherePanel(state, model, scrolls = true)
-                        if (state.pick == null && state.cities.isNotEmpty()) {
-                            WizardNextButton(state, model::next, Modifier.padding(top = 12.dp))
+                    PinnedBar {
+                        if (choosing && !state.mapFailed) {
+                            WherePanel(state, model, scrolls = true) { AddMoreButton(state, search::requestFocus) }
+                        } else {
+                            Column(
+                                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                WherePanel(state, model, scrolls = false)
+                            }
+                        }
+                        if (choosing) {
+                            // С очень крупным шрифтом кнопка прокручивается вместе с городами: иначе карты не видно.
+                            if (!isHugeText || state.mapFailed) AddMoreButton(state, search::requestFocus)
+                            WizardNextButton(state, model::next)
                         }
                     }
                 }
@@ -226,40 +254,33 @@ private fun Suggestions(state: TripWizardState, model: TripWizardViewModel) {
     val focusManager = LocalFocusManager.current
     val results = state.results
     val error = state.searchError
+    val padded = Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)
     Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).verticalScroll(rememberScrollState())) {
         when {
-            error != null -> Column(Modifier.padding(horizontal = 16.dp)) {
+            error != null -> Column(padded, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Failure(stringResource(Res.string.where_search_failed), error, model::retrySearch)
                 SkipCities(state, model)
             }
-            results == null -> Searching(Modifier.padding(horizontal = 16.dp))
-            results.isEmpty() -> Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                Text(stringResource(Res.string.where_nothing), style = MaterialTheme.typography.titleMedium)
-                Hint(stringResource(Res.string.where_nothing_hint))
+            results == null -> Searching(padded)
+            results.isEmpty() -> Column(padded) {
+                RouteTitle(stringResource(Res.string.where_nothing), style = RouteText.t3)
+                Hint(stringResource(if (state.country != null) Res.string.where_nothing_in_country else Res.string.where_nothing_hint))
             }
             else -> {
-                for (city in results) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth()
-                            .clickable {
+                results.forEachIndexed { index, city ->
+                    CityText(
+                        city,
+                        Modifier.fillMaxWidth()
+                            .clickable(role = Role.Button) {
                                 focusManager.clearFocus()
                                 model.pick(city)
                             }
-                            .heightIn(min = 60.dp)
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        IconBadge(Icons.Default.LocationOn)
-                        CityText(city, Modifier.weight(1f))
-                    }
+                            .then(if (index < results.lastIndex) Modifier.bottomLine(ScreenPadding) else Modifier)
+                            .heightIn(min = 52.dp)
+                            .padding(horizontal = ScreenPadding, vertical = 10.dp),
+                    )
                 }
-                Text(
-                    stringResource(Res.string.where_source),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
-                )
+                SourceNote(stringResource(Res.string.where_source), padded)
             }
         }
     }
@@ -267,17 +288,18 @@ private fun Suggestions(state: TripWizardState, model: TripWizardViewModel) {
 
 /** Нижняя часть шага: предложенный город, а без него — выбранные города или подсказка. */
 @Composable
-private fun ColumnScope.WherePanel(state: TripWizardState, model: TripWizardViewModel, scrolls: Boolean) {
+private fun ColumnScope.WherePanel(
+    state: TripWizardState,
+    model: TripWizardViewModel,
+    scrolls: Boolean,
+    addMore: @Composable () -> Unit = {},
+) {
     val pick = state.pick
     when {
         pick != null -> PickCard(state, pick, model)
         // О незагрузившейся карте сказано ниже: просить нажать на неё незачем.
         state.cities.isEmpty() -> if (!state.mapFailed) Hint(stringResource(Res.string.where_hint))
-        else -> {
-            ChosenCities(state.cities, model, scrolls)
-            // Когда городов уже несколько, пользователь и так знает, что их можно добавлять.
-            if (state.cities.size == 1) Hint(stringResource(Res.string.where_more))
-        }
+        else -> ChosenCities(state, model, scrolls, addMore)
     }
     if (pick == null && state.mapFailed) {
         MapFailure(stringResource(Res.string.where_map_failed), model::retryMap)
@@ -285,65 +307,59 @@ private fun ColumnScope.WherePanel(state: TripWizardState, model: TripWizardView
     SkipCities(state, model)
 }
 
+/** За ещё одним городом; когда больше добавить нельзя, кнопки нет. */
+@Composable
+private fun AddMoreButton(state: TripWizardState, onClick: () -> Unit) {
+    if (state.citiesFull) return
+    RouteButton(stringResource(Res.string.where_add_more), onClick, Modifier.fillMaxWidth(), ButtonKind.Second)
+}
+
 @Composable
 private fun PickCard(state: TripWizardState, pick: CityPick, model: TripWizardViewModel) {
     Row(verticalAlignment = Alignment.Top) {
         // Экранный диктор сам прочтёт, что нашлось: взгляд и палец в это время на карте.
-        Box(Modifier.weight(1f).padding(top = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
+        Box(Modifier.weight(1f).padding(top = 4.dp).semantics { liveRegion = LiveRegionMode.Polite }) {
             when (pick) {
                 is CityPick.Loading -> Searching()
-                is CityPick.Found -> Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                is CityPick.Found -> Column {
                     pick.nearestTo?.let { near ->
-                        Text(
+                        Hint(
                             if (near.isEmpty()) {
                                 stringResource(Res.string.where_nearest)
                             } else {
                                 stringResource(Res.string.where_nearest_to, near)
                             },
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
-                    Text(pick.city.name, style = MaterialTheme.typography.headlineSmall)
-                    pick.city.placeLine()?.let { Text(it, style = MaterialTheme.typography.bodyLarge) }
+                    RouteTitle(pick.city.name, style = RouteText.t2)
+                    PlaceLine(pick.city, RouteText.t4Bold)
                     pick.city.population?.let { Hint(residentsCount(it)) }
                 }
                 is CityPick.Unnamed -> Column {
-                    Text(stringResource(Res.string.where_unnamed), style = MaterialTheme.typography.titleLarge)
+                    RouteTitle(stringResource(Res.string.where_unnamed), style = RouteText.t2)
                     Hint(stringResource(Res.string.where_unnamed_hint))
                 }
                 is CityPick.Failed ->
                     Failure(stringResource(Res.string.where_pick_failed), pick.error, model::retryPick)
             }
         }
-        IconButton(onClick = model::dismissPick) {
-            Icon(Icons.Default.Close, contentDescription = stringResource(Res.string.action_close))
-        }
+        RouteIconButton(RouteIcons.Close, stringResource(Res.string.action_close), model::dismissPick)
     }
     when (pick) {
         is CityPick.Found -> if (state.contains(pick.city)) {
-            Row(
-                Modifier.padding(top = 12.dp).heightIn(min = 52.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(Icons.Default.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text(stringResource(Res.string.where_added), style = MaterialTheme.typography.titleMedium)
-            }
+            ChosenMark(stringResource(Res.string.where_added))
         } else if (state.citiesFull) {
             Hint(stringResource(Res.string.where_full, MAX_TRIP_CITIES))
         } else {
             AddButton(enabled = true, onClick = model::addPicked)
         }
         is CityPick.Unnamed -> {
-            OutlinedTextField(
+            RouteField(
                 value = pick.name,
                 onValueChange = model::namePoint,
-                label = { Text(stringResource(Res.string.where_unnamed_name)) },
-                isError = pick.error != null,
-                supportingText = pick.error?.let { error -> { Text(error.resolve()) } },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                label = stringResource(Res.string.where_unnamed_name),
+                error = pick.error?.resolve(),
+                modifier = Modifier.fillMaxWidth(),
             )
             AddButton(enabled = pick.canAdd, onClick = model::addPicked)
         }
@@ -353,90 +369,117 @@ private fun PickCard(state: TripWizardState, pick: CityPick, model: TripWizardVi
 
 @Composable
 private fun AddButton(enabled: Boolean, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp).heightIn(min = 52.dp),
-    ) {
-        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(20.dp))
-        Text(
-            stringResource(Res.string.where_add),
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(start = 8.dp),
-        )
-    }
+    RouteButton(stringResource(Res.string.where_add), onClick, Modifier.fillMaxWidth(), icon = RouteIcons.Plus, enabled = enabled)
 }
 
-/** Города поездки по порядку; [scrolls] — список сам ограничивает свою высоту. */
+/** Города поездки по порядку; [scrolls] — список сам ограничивает свою высоту, с очень крупным шрифтом в нём и [addMore]. */
 @Composable
-private fun ChosenCities(cities: List<Destination>, model: TripWizardViewModel, scrolls: Boolean) {
+private fun ColumnScope.ChosenCities(
+    state: TripWizardState,
+    model: TripWizardViewModel,
+    scrolls: Boolean,
+    addMore: @Composable () -> Unit,
+) {
+    val cities = state.cities
+    val colors = state.cityPalette
+    val gap = Arrangement.spacedBy(4.dp)
     if (!scrolls) {
-        cities.forEachIndexed { index, city -> ChosenCity(index, city, cities.size, model) }
+        Column(verticalArrangement = gap) {
+            cities.forEachIndexed { index, city -> ChosenCity(index, city, colors[index], cities.size, model) }
+        }
         return
     }
     val list = rememberLazyListState()
     // Добавленный город встаёт последним — его должно быть видно.
     LaunchedEffect(cities.size) { list.animateScrollToItem(cities.lastIndex) }
-    LazyColumn(state = list, modifier = Modifier.heightIn(max = CITIES_MAX_HEIGHT)) {
+    val narrow = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() } < 340.dp
+    val huge = isHugeText
+    val height = when {
+        !narrow -> CITIES_MAX_HEIGHT
+        huge -> HUGE_CITIES_MAX_HEIGHT
+        else -> NARROW_CITIES_MAX_HEIGHT
+    }
+    LazyColumn(Modifier.weight(1f, fill = false).heightIn(max = height), list, verticalArrangement = gap) {
         itemsIndexed(cities, key = { _, city -> city.key }) { index, city ->
-            Box(Modifier.animateItem()) { ChosenCity(index, city, cities.size, model) }
+            Box(Modifier.animateItem()) { ChosenCity(index, city, colors[index], cities.size, model) }
         }
+        if (huge) item { addMore() }
     }
 }
 
+/** Строка города на указателе его цвета. */
 @Composable
-private fun ChosenCity(index: Int, city: Destination, total: Int, model: TripWizardViewModel) {
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CityNumber(index + 1)
-        Spacer(Modifier.width(12.dp))
-        CityText(city, Modifier.weight(1f))
-        if (total > 1) {
-            CityAction(Icons.Default.KeyboardArrowUp, stringResource(Res.string.where_city_up, city.name), index > 0) {
-                model.moveCity(city.key, -1)
+private fun ChosenCity(index: Int, city: Destination, colors: CityColors, total: Int, model: TripWizardViewModel) {
+    val route = LocalRouteColors.current
+    OnSign(colors) {
+        // Неактивная стрелка — того же цвета, что и остальные, только бледнее: серый на указателе не виден.
+        CompositionLocalProvider(LocalRouteColors provides route.copy(mut = colors.onSign.copy(alpha = 0.45f))) {
+            val sign = Modifier.fillMaxWidth().background(colors.sign, RouteShapes.Control).heightIn(min = 52.dp)
+                .padding(start = 12.dp, top = 2.dp, end = 4.dp, bottom = 2.dp)
+
+            @Composable
+            fun name(modifier: Modifier) {
+                NumberDisc(index + 1, CityColors(colors.onSign, colors.sign, colors.sign, colors.onSign))
+                CityText(city, modifier.padding(horizontal = 12.dp), colors.onSign)
             }
-            CityAction(
-                Icons.Default.KeyboardArrowDown,
-                stringResource(Res.string.where_city_down, city.name),
-                index < total - 1,
-            ) { model.moveCity(city.key, 1) }
-        }
-        CityAction(Icons.Default.Close, stringResource(Res.string.where_city_remove, city.name)) {
-            model.removeCity(city.key)
+
+            @Composable
+            fun actions() {
+                if (total > 1) {
+                    RouteIconButton(
+                        RouteIcons.Up, stringResource(Res.string.where_city_up, city.name), { model.moveCity(city.key, -1) },
+                        enabled = index > 0,
+                    )
+                    RouteIconButton(
+                        RouteIcons.Down, stringResource(Res.string.where_city_down, city.name), { model.moveCity(city.key, 1) },
+                        enabled = index < total - 1,
+                    )
+                }
+                RouteIconButton(
+                    RouteIcons.Close, stringResource(Res.string.where_city_remove, city.name), { model.removeCity(city.key) },
+                )
+            }
+
+            if (isHugeText) {
+                // Рядом со стрелками страна не поместилась бы и в одно слово.
+                Column(sign) {
+                    Row(verticalAlignment = Alignment.CenterVertically) { name(Modifier.weight(1f)) }
+                    Row(Modifier.align(Alignment.End)) { actions() }
+                }
+            } else {
+                Row(sign, verticalAlignment = Alignment.CenterVertically) {
+                    name(Modifier.weight(1f))
+                    actions()
+                }
+            }
         }
     }
 }
 
+/** Название города и, если они известны, регион и страна. [lineColor] — цвет второй строки и контура флага. */
 @Composable
-private fun CityAction(icon: ImageVector, label: String, enabled: Boolean = true, onClick: () -> Unit) {
-    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp)) {
-        Icon(icon, contentDescription = label)
+internal fun CityText(city: Destination, modifier: Modifier = Modifier, lineColor: Color = LocalRouteColors.current.mut) {
+    Column(modifier, verticalArrangement = Arrangement.Center) {
+        RouteTitle(city.name, style = RouteText.t3)
+        PlaceLine(city, RouteText.t5, lineColor)
     }
 }
 
-/** Название города и, если они известны, регион и страна. */
+/** Флаг, регион и страна города; чего нет, того не видно. */
 @Composable
-internal fun CityText(city: Destination, modifier: Modifier = Modifier) {
-    Column(modifier) {
-        Text(
-            city.name,
-            Modifier.keepWordsWhole(listOf(city.name), MaterialTheme.typography.titleMedium),
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        city.placeLine()?.let {
-            Text(
-                it,
-                Modifier.keepWordsWhole(listOf(it), MaterialTheme.typography.bodySmall),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+private fun PlaceLine(city: Destination, style: TextStyle, color: Color = LocalContentColor.current) {
+    val text = city.placeLine() ?: return
+    // Флаг стоит у первой строки: длинная область переносится на вторую.
+    Row {
+        val line = with(LocalDensity.current) { style.lineHeight.toDp() }
+        CompositionLocalProvider(LocalContentColor provides color) {
+            CountryFlag(
+                city.countryCode,
+                Modifier.padding(top = ((line - 15.dp) / 2).coerceAtLeast(0.dp), end = 8.dp),
+                small = true,
             )
         }
+        RouteTitle(text, style = style, color = color)
     }
 }
 
@@ -447,11 +490,11 @@ internal fun Destination.placeLine(): String? =
 @Composable
 private fun Searching(modifier: Modifier = Modifier) {
     Row(
-        modifier.heightIn(min = 48.dp),
+        modifier.heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
+        RouteSpinner()
         Hint(stringResource(Res.string.where_searching))
     }
 }
@@ -459,16 +502,9 @@ private fun Searching(modifier: Modifier = Modifier) {
 @Composable
 private fun Failure(title: String, reason: UiText, onRetry: () -> Unit) {
     Column {
-        Text(title, style = MaterialTheme.typography.titleMedium)
+        RouteTitle(title, style = RouteText.t3)
         Hint(reason.resolve())
-        RetryButton(onRetry)
-    }
-}
-
-@Composable
-private fun RetryButton(onClick: () -> Unit) {
-    TextButton(onClick = onClick, contentPadding = PaddingValues(vertical = 12.dp)) {
-        Text(stringResource(Res.string.action_retry))
+        RouteTextButton(stringResource(Res.string.action_retry), onRetry)
     }
 }
 
@@ -476,11 +512,6 @@ private fun RetryButton(onClick: () -> Unit) {
 @Composable
 private fun SkipCities(state: TripWizardState, model: TripWizardViewModel) {
     if (!state.canSkipCities) return
-    Column(Modifier.padding(top = 4.dp)) {
-        Hint(stringResource(Res.string.where_skip_hint))
-        Button(
-            onClick = model::skipCities,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp).heightIn(min = 52.dp),
-        ) { Text(stringResource(Res.string.where_skip), style = MaterialTheme.typography.titleMedium) }
-    }
+    Hint(stringResource(Res.string.where_skip_hint))
+    RouteButton(stringResource(Res.string.where_skip), model::skipCities, Modifier.fillMaxWidth())
 }

@@ -3,23 +3,14 @@ package com.tripplanner.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LocalTextStyle
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -53,6 +44,14 @@ import com.tripplanner.res.unsent_text
 import com.tripplanner.res.unsent_title
 import com.tripplanner.ui.base.UiText
 import com.tripplanner.ui.base.resolve
+import com.tripplanner.ui.kit.DialogAction
+import com.tripplanner.ui.kit.LocalRouteColors
+import com.tripplanner.ui.kit.RouteDialog
+import com.tripplanner.ui.kit.RouteIconButton
+import com.tripplanner.ui.kit.RouteIcons
+import com.tripplanner.ui.kit.RouteText
+import com.tripplanner.ui.kit.RouteTitle
+import com.tripplanner.ui.kit.withHardSpaces
 import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -75,9 +74,13 @@ class ImageUrls(private val session: SessionStore, private val photos: PhotoStor
      */
     fun thumbnail(url: String): String = full(url).replace(WIKIMEDIA_FULL_WIDTH, WIKIMEDIA_THUMB_WIDTH)
 
+    /** То же для карточек сетки: снимок в них крупнее, чем в строке списка. */
+    fun card(url: String): String = full(url).replace(WIKIMEDIA_FULL_WIDTH, WIKIMEDIA_CARD_WIDTH)
+
     private companion object {
         const val WIKIMEDIA_FULL_WIDTH = "?width=1000"
         const val WIKIMEDIA_THUMB_WIDTH = "?width=300"
+        const val WIKIMEDIA_CARD_WIDTH = "?width=500"
     }
 }
 
@@ -108,9 +111,7 @@ val UserRole.title: StringResource
 
 @Composable
 fun BackButton(onBack: () -> Unit) {
-    IconButton(onClick = onBack) {
-        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(Res.string.action_back))
-    }
+    RouteIconButton(RouteIcons.Back, stringResource(Res.string.action_back), onBack)
 }
 
 /** Показывает сообщение во всплывающей плашке и сообщает, что оно показано. */
@@ -144,16 +145,12 @@ internal fun UnsentEditsDialog(
     stay: String = stringResource(Res.string.unsent_stay),
     discard: String = stringResource(Res.string.unsent_discard),
 ) {
-    AlertDialog(
-        onDismissRequest = onStay,
-        title = { Text(stringResource(Res.string.unsent_title)) },
-        text = { Text(text) },
-        confirmButton = {
-            TextButton(onClick = onDiscard) {
-                Text(discard, color = MaterialTheme.colorScheme.error)
-            }
-        },
-        dismissButton = { TextButton(onClick = onStay) { Text(stay) } },
+    RouteDialog(
+        title = stringResource(Res.string.unsent_title),
+        text = text,
+        onDismiss = onStay,
+        confirm = DialogAction(discard, danger = true, onClick = onDiscard),
+        dismiss = DialogAction(stay, onClick = onStay),
     )
 }
 
@@ -202,20 +199,16 @@ internal fun Modifier.keepWordsWhole(texts: List<String>, style: TextStyle = Loc
 @Composable
 internal fun Section(title: String, hint: String? = null, content: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
+        RouteTitle(title, style = RouteText.t3)
         hint?.let { Hint(it) }
         content()
     }
 }
 
-/** Цвета строки списка внутри окна: без собственного фона, иначе строка выглядит серой заплаткой. */
-@Composable
-internal fun dialogListItemColors() = ListItemDefaults.colors(containerColor = Color.Transparent)
-
 /** Пояснение приглушённым цветом. */
 @Composable
 internal fun Hint(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Text(text.withHardSpaces(), style = RouteText.t5, color = LocalRouteColors.current.mut)
 }
 
 /**

@@ -23,7 +23,13 @@ private val MONTHS_GENITIVE = listOf(
     "января", "февраля", "марта", "апреля", "мая", "июня",
     "июля", "августа", "сентября", "октября", "ноября", "декабря",
 )
-private val WEEKDAYS_SHORT = listOf("пн", "вт", "ср", "чт", "пт", "сб", "вс")
+private val MONTHS = listOf(
+    "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
+    "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь",
+)
+
+/** Дни недели по порядку, с понедельника. */
+internal val WEEKDAYS_SHORT = listOf("пн", "вт", "ср", "чт", "пт", "сб", "вс")
 
 private const val DAY_MS = 86_400_000L
 
@@ -34,6 +40,9 @@ fun LocalDate.dayMonth(): String = "$day ${MONTHS_GENITIVE[month.ordinal]}"
 
 /** «сб, 1 мая» */
 fun LocalDate.weekdayDayMonth(): String = "${WEEKDAYS_SHORT[dayOfWeek.ordinal]}, ${dayMonth()}"
+
+/** «Май 2027» */
+fun LocalDate.monthYear(): String = "${MONTHS[month.ordinal]} $year"
 
 /** «1–3 мая 2027», «30 апреля – 2 мая 2027», «1 мая 2027». */
 fun formatDateRange(start: LocalDate, end: LocalDate): String = when {

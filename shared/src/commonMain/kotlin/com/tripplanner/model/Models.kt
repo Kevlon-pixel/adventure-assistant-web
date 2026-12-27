@@ -131,6 +131,23 @@ data class Destination(
     val key: String get() = id?.toString() ?: "$name@$lat,$lon"
 }
 
+/**
+ * Страна, в которой выбирают города.
+ *
+ * @property lat вместе с [lon] — куда поставить карту
+ * @property aliases другие названия, по которым её ищут; сервер прежней версии их не присылает
+ */
+@Serializable
+data class Country(
+    val code: String,
+    val name: String,
+    val lat: Double,
+    val lon: Double,
+    val aliases: List<String> = emptyList(),
+) {
+    val point: GeoPoint get() = GeoPoint(lat, lon)
+}
+
 @Serializable
 data class City(val name: String, val lat: Double, val lon: Double, val placesCount: Int)
 
@@ -241,6 +258,8 @@ data class TripDestination(
  *   не знает. В запросе null не передаётся, и сервер оставляет сохранённые города
  * @property travelProfile выбранный способ передвижения; null — не выбран. В запросе null
  *   не передаётся, и сервер оставляет сохранённый
+ * @property archived убрана в архив вручную; null — приложение этого не знает. В запросе null
+ *   не передаётся, поэтому возврат из архива — это явное false
  */
 @Serializable
 data class Trip(
@@ -254,9 +273,16 @@ data class Trip(
     val deletedAt: String? = null,
     val destinations: List<TripDestination>? = null,
     val travelProfile: TravelProfile? = null,
+    val archived: Boolean? = null,
 ) {
     /** Способ, которым считается маршрут: пока он не выбран — пешком. */
     val routeProfile: TravelProfile get() = travelProfile ?: TravelProfile.Foot
+
+    /** Последний день уже прошёл. Сам последний день ещё действующий. */
+    fun isOver(today: LocalDate): Boolean = endDate < today
+
+    /** В архиве поездка, которую убрали туда вручную либо которая закончилась. */
+    fun isArchived(today: LocalDate): Boolean = archived == true || isOver(today)
 }
 
 @Serializable
@@ -316,6 +342,12 @@ data class SyncResponse(
 
 /** Поездка в списке: вместе с числом пунктов. */
 data class TripSummary(val trip: Trip, val itemsCount: Int)
+
+/** Действующие поездки: все, кроме архивных. */
+fun List<TripSummary>.active(today: LocalDate): List<TripSummary> = filterNot { it.trip.isArchived(today) }
+
+/** Поездки из архива. */
+fun List<TripSummary>.archived(today: LocalDate): List<TripSummary> = filter { it.trip.isArchived(today) }
 
 /** Пункт расписания вместе с карточкой места, если оно из каталога и уже сохранено на устройстве. */
 data class PlannedItem(val item: TripItem, val place: Place?) {
@@ -458,7 +490,7 @@ data class Hotel(
 @Serializable
 data class HotelPage(val items: List<Hotel>, val total: Int)
 
-/** @property start откуда начинается каждый день; null — от центра города */
+/** @property start откуда начинается каждый день; null — с первого места, дороги до него нет */
 @Serializable
 data class TripPlanDestination(
     val areaId: String?,

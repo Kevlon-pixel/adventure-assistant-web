@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Архив и удаление поездок. -->
+<resources>
+    <string name="archive_title">Архив</string>
+    <string name="archive_empty">В архиве пока пусто</string>
+    <!-- Подпись под поездкой, которую убрали в архив до её окончания -->
+    <string name="archive_unfinished">Не завершена</string>
+    <string name="trip_archive">В архив</string>
+    <string name="trip_unarchive">Вернуть из архива</string>
+    <string name="trip_archived">Поездка в архиве</string>
+    <string name="trip_archived_undo">Отменить</string>
+    <string name="trip_unarchived">Поездка снова в списке</string>
+    <string name="trip_delete_warning">План, заметки и фотографии пропадут на всех устройствах. Вернуть их будет нельзя.</string>
+    <string name="trip_delete_warning_guest">План, заметки и фотографии пропадут. Вернуть их будет нельзя.</string>
+    <string name="trip_delete_or_archive">Чтобы только убрать поездку из списка, перенесите её в архив</string>
+</resources>

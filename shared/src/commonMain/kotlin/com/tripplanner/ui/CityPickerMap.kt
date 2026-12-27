@@ -1,17 +1,13 @@
 package com.tripplanner.ui
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.DpRect
@@ -20,6 +16,9 @@ import com.tripplanner.data.MapStyle
 import com.tripplanner.map.url
 import com.tripplanner.model.Destination
 import com.tripplanner.model.GeoPoint
+import com.tripplanner.ui.kit.CityColors
+import com.tripplanner.ui.kit.LocalRouteColors
+import kotlin.math.max
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonObject
@@ -37,15 +36,11 @@ import org.maplibre.compose.map.MapStyleState
 import org.maplibre.compose.map.MaplibreMap
 import org.maplibre.compose.map.StyleLoadState
 import org.maplibre.compose.map.rememberMapState
-import org.maplibre.compose.overlay.AttributionDefaults
-import org.maplibre.compose.overlay.ExpandingAttributionButton
-import org.maplibre.compose.overlay.MaplibreLogo
 import org.maplibre.compose.style.BaseStyle
 import org.maplibre.spatialk.geojson.Feature
 import org.maplibre.spatialk.geojson.Geometry
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
-import kotlin.math.max
 
 // Слои с названиями стран, областей и городов у видов карты зовутся по-разному, а берут данные
 // из одного слоя тайлов — по нему они и находятся.
@@ -74,6 +69,8 @@ private const val GEONAMES_HTML = "<a href=\"https://www.geonames.org/\">GeoName
 /**
  * Карта мира, на которой выбирают города: нажатие сообщает точку и подпись под пальцем.
  *
+ * @param colors цвета городов в том же порядке: одинаковы с их строками под картой
+ * @param pick предложенный город или точка: метка без номера, в поездке их ещё нет
  * @param camera где карта открывается
  * @param focus куда её перевести; о выполненном сообщает [onFocusShown]
  * @param insets что закрыто поверх карты: центр и подпись источников держатся в видимой части
@@ -83,9 +80,10 @@ private const val GEONAMES_HTML = "<a href=\"https://www.geonames.org/\">GeoName
 @Composable
 internal fun CityPickerMap(
     cities: List<Destination>,
-    pick: GeoPoint?,
+    colors: List<CityColors>,
+    pick: CityPick?,
     camera: MapCamera,
-    focus: GeoPoint?,
+    focus: MapFocus?,
     insets: PaddingValues,
     onFocusShown: () -> Unit,
     onLoad: (Boolean) -> Unit,
@@ -94,19 +92,18 @@ internal fun CityPickerMap(
     modifier: Modifier = Modifier,
 ) {
     val style = LocalMapStyle.current
-    val colors = MaterialTheme.colorScheme
-    val markers = remember(cities) {
-        cities.mapIndexed { index, city -> MapMarker(city.key, city.lat, city.lon, "${index + 1}") }
-    }
-    // Предложенный город отмечен другим цветом и без номера: в поездке его ещё нет.
-    val picked = remember(pick) { listOfNotNull(pick?.let { MapMarker("pick", it.lat, it.lon) }) }
+    val pickColors = LocalRouteColors.current.noCity
+    val plates = cities.mapIndexed { index, city ->
+        CityPlate(city.key, city.point, rememberCityLabel(city.name, index + 1, colors[index]))
+    } + listOfNotNull(pick?.let { CityPlate(PICK_ID, it.point, rememberCityLabel(it.label, null, pickColors)) })
+    val zoom = remember { mutableDoubleStateOf(camera.zoom) }
     val state = rememberMapState(
         baseStyle = BaseStyle.Uri(style.url),
         initialCameraPosition = CameraPosition(center = camera.center.position(), zoom = camera.zoom),
     ) {
-        MarkerLayers(picked, colors.tertiary, idPrefix = "pick")
-        MarkerLayers(markers, colors.primary, labelColor = colors.onPrimary)
+        CityPlates(plates, zoom.doubleValue)
     }
+    LaunchedEffect(state) { snapshotFlow { state.cameraPosition.zoom }.collect { zoom.doubleValue = it } }
     LaunchedEffect(state, style, state.style.loadState) {
         if (state.style.loadState == StyleLoadState.Ready) state.style.showCityNames(bright = style == MapStyle.Dark)
     }
@@ -120,8 +117,8 @@ internal fun CityPickerMap(
     }
     LaunchedEffect(state, focus) {
         if (focus == null) return@LaunchedEffect
-        val zoom = max(state.cameraPosition.zoom, FOCUS_ZOOM)
-        state.animateCamera(CameraUpdate(center = focus.position(), zoom = zoom))
+        val zoom = focus.zoom ?: max(state.cameraPosition.zoom, FOCUS_ZOOM)
+        state.animateCamera(CameraUpdate(center = focus.point.position(), zoom = zoom))
         onFocusShown()
     }
 
@@ -151,18 +148,20 @@ internal fun CityPickerMap(
         }
     }
     MaplibreMap(modifier = modifier, state = state, viewportInsets = insets, interactions = interactions) {
-        Box(Modifier.fillMaxSize().padding(insets).padding(8.dp)) {
-            MaplibreLogo(Modifier.align(Alignment.BottomStart))
-            ExpandingAttributionButton(
-                Modifier.align(Alignment.BottomEnd),
-                // Названия городов — из справочника GeoNames: его лицензия требует указать источник.
-                expandedContent = { sources, textStyle ->
-                    AttributionDefaults.content(sources + GEONAMES_HTML, textStyle)
-                },
-            )
-        }
+        // Названия городов — из справочника GeoNames: его лицензия требует указать источник.
+        MapControls(listOf(GEONAMES_HTML))
     }
 }
+
+private const val PICK_ID = "pick"
+
+/** Название у метки: пока город ищут, подписывать её нечем. */
+private val CityPick.label: String
+    get() = when (this) {
+        is CityPick.Found -> city.name
+        is CityPick.Unnamed -> name
+        is CityPick.Loading, is CityPick.Failed -> ""
+    }
 
 private class SettlementLabel(val name: String, val point: GeoPoint)
 

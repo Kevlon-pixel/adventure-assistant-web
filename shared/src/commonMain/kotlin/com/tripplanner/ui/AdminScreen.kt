@@ -1,12 +1,9 @@
 package com.tripplanner.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -14,26 +11,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -41,9 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -96,6 +79,19 @@ import com.tripplanner.ui.base.UiText
 import com.tripplanner.ui.base.launchCatching
 import com.tripplanner.ui.base.resolve
 import com.tripplanner.ui.base.toUiText
+import com.tripplanner.ui.kit.DialogAction
+import com.tripplanner.ui.kit.FieldError
+import com.tripplanner.ui.kit.RouteDialog
+import com.tripplanner.ui.kit.RouteDivider
+import com.tripplanner.ui.kit.RouteHeader
+import com.tripplanner.ui.kit.RouteIcons
+import com.tripplanner.ui.kit.RouteOption
+import com.tripplanner.ui.kit.RouteRow
+import com.tripplanner.ui.kit.RouteSearch
+import com.tripplanner.ui.kit.RouteSnackbarHost
+import com.tripplanner.ui.kit.RouteSpinner
+import com.tripplanner.ui.kit.RouteText
+import com.tripplanner.ui.kit.ScreenPadding
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
@@ -135,50 +131,46 @@ fun ModeratorPanelScreen(
     val state by model.state.collectAsStateWithLifecycle()
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(Res.string.profile_moderator_panel)) },
-                navigationIcon = { BackButton(onBack) },
-            )
+            RouteHeader(stringResource(Res.string.profile_moderator_panel), onBack = onBack)
         },
     ) { padding ->
         PanelColumn(padding) {
-            SettingsGroup(stringResource(Res.string.tab_catalog)) {
-                SettingsRow(
-                    icon = Icons.Default.Place,
+            RowGroup(stringResource(Res.string.tab_catalog)) {
+                RouteRow(
                     title = stringResource(Res.string.moderator_panel_places),
-                    subtitle = stringResource(Res.string.moderator_panel_places_hint),
                     onClick = onPlaces,
+                    subtitle = stringResource(Res.string.moderator_panel_places_hint),
+                    icon = RouteIcons.Pin,
+                    tile = true,
+                    arrow = true,
                 )
-                RowDivider()
-                SettingsRow(
-                    icon = Icons.AutoMirrored.Filled.List,
+                RouteRow(
                     title = stringResource(Res.string.moderator_panel_categories),
-                    subtitle = stringResource(Res.string.moderator_panel_categories_hint),
                     onClick = onCategories,
+                    subtitle = stringResource(Res.string.moderator_panel_categories_hint),
+                    icon = RouteIcons.All,
+                    tile = true,
+                    arrow = true,
                 )
             }
-            SettingsGroup(stringResource(Res.string.service_title), stringResource(Res.string.service_hint)) {
-                val neutral = MaterialTheme.colorScheme.onSurfaceVariant
-                SettingsRow(
-                    icon = Icons.Default.Info,
+            RowGroup(stringResource(Res.string.service_title), stringResource(Res.string.service_hint)) {
+                RouteRow(
                     title = stringResource(Res.string.service_server),
                     subtitle = state.serverUrl,
-                    tint = neutral,
+                    icon = RouteIcons.Info,
+                    tile = true,
                 )
-                RowDivider()
-                val error = state.syncError?.resolve()
-                SettingsRow(
-                    icon = Icons.Default.Refresh,
+                RouteRow(
                     title = stringResource(Res.string.profile_sync_now),
-                    subtitle = error,
-                    subtitleColor = MaterialTheme.colorScheme.error,
                     onClick = model::syncNow,
+                    icon = RouteIcons.Refresh,
+                    tile = true,
                     enabled = !state.syncing,
-                    tint = neutral,
-                    trailing = {
-                        if (state.syncing) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                    },
+                    trailing = { if (state.syncing) RouteSpinner() },
                 )
+                state.syncError?.let {
+                    FieldError(it.resolve(), Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp))
+                }
             }
         }
     }
@@ -192,7 +184,7 @@ private fun PanelColumn(padding: PaddingValues, content: @Composable ColumnScope
             .fillMaxSize()
             .padding(padding)
             .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 24.dp),
+            .padding(top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp),
         content = content,
     )
@@ -249,54 +241,45 @@ fun AdminPanelScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(Res.string.profile_admin_panel)) },
-                navigationIcon = { BackButton(onBack) },
-            )
+            RouteHeader(stringResource(Res.string.profile_admin_panel), onBack = onBack)
         },
     ) { padding ->
         PanelColumn(padding) {
-            SettingsGroup(stringResource(Res.string.admin_access)) {
-                SettingsRow(
-                    icon = Icons.Default.Person,
+            RowGroup(stringResource(Res.string.admin_access)) {
+                RouteRow(
                     title = stringResource(Res.string.admin_users),
-                    subtitle = stringResource(Res.string.admin_users_hint),
                     onClick = onUsers,
+                    subtitle = stringResource(Res.string.admin_users_hint),
+                    icon = RouteIcons.User,
+                    tile = true,
+                    arrow = true,
                 )
             }
-            SettingsGroup(
+            RowGroup(
                 stringResource(Res.string.admin_environment),
                 stringResource(Res.string.admin_current_server, state.serverUrl),
             ) {
                 if (state.environments.isEmpty()) {
                     // Список при сборке не задали — выбирать не из чего, виден только текущий сервер.
-                    SettingsRow(
-                        icon = Icons.Default.Info,
+                    RouteRow(
                         title = stringResource(Res.string.service_server),
                         subtitle = state.serverUrl,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        icon = RouteIcons.Info,
+                        tile = true,
                     )
-                }
-                state.environments.forEachIndexed { index, environment ->
-                    if (index > 0) RowDivider()
-                    val active = environment.url == state.serverUrl
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = !active && !state.switching) { confirming = environment }
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                } else {
+                    Column(
+                        modifier = Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp).selectableGroup(),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                            RadioButton(selected = active, onClick = null)
-                        }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(environment.name, style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                environment.url,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        for (environment in state.environments) {
+                            val active = environment.url == state.serverUrl
+                            RouteOption(
+                                title = environment.name,
+                                selected = active,
+                                onClick = { if (!active) confirming = environment },
+                                hint = environment.url,
+                                enabled = !state.switching,
                             )
                         }
                     }
@@ -313,19 +296,15 @@ fun AdminPanelScreen(
     }
 
     confirming?.let { environment ->
-        AlertDialog(
-            onDismissRequest = { confirming = null },
-            title = { Text(stringResource(Res.string.admin_switch_title, environment.name)) },
-            text = { Text(stringResource(Res.string.admin_switch_text)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirming = null
-                    model.switchTo(environment)
-                }) { Text(stringResource(Res.string.admin_switch_confirm)) }
+        RouteDialog(
+            title = stringResource(Res.string.admin_switch_title, environment.name),
+            text = stringResource(Res.string.admin_switch_text),
+            onDismiss = { confirming = null },
+            confirm = DialogAction(stringResource(Res.string.admin_switch_confirm)) {
+                confirming = null
+                model.switchTo(environment)
             },
-            dismissButton = {
-                TextButton(onClick = { confirming = null }) { Text(stringResource(Res.string.action_cancel)) }
-            },
+            dismiss = DialogAction(stringResource(Res.string.action_cancel)) { confirming = null },
         )
     }
 }
@@ -400,13 +379,11 @@ fun UsersScreen(
     val users = state.users
 
     Scaffold(
-        topBar = {
-            TopAppBar(title = { Text(stringResource(Res.string.admin_users)) }, navigationIcon = { BackButton(onBack) })
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
+        topBar = { RouteHeader(stringResource(Res.string.admin_users), onBack = onBack) },
+        snackbarHost = { RouteSnackbarHost(snackbar) },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            SearchField(
+            RouteSearch(
                 value = state.query,
                 onValueChange = model::onQueryChange,
                 placeholder = stringResource(Res.string.users_search_hint),
@@ -422,18 +399,12 @@ fun UsersScreen(
                     val role = user.knownRole?.let { stringResource(it.title) } ?: user.role
                     // С крупным шрифтом роль сбоку не оставляет места имени и почте — она встаёт под ними.
                     val roleBelow = LocalDensity.current.fontScale > LARGE_FONT_SCALE
-                    ListItem(
-                        headlineContent = { Text(user.displayName, Modifier.keepWordsWhole(listOf(user.displayName))) },
-                        supportingContent = {
-                            Column {
-                                Text(user.email, Modifier.keepWordsWhole(listOf(user.email)))
-                                if (roleBelow) Text(role, style = MaterialTheme.typography.labelLarge)
-                            }
-                        },
-                        trailingContent = if (roleBelow) null else ({ Text(role) }),
-                        modifier = Modifier.clickable { editingId = user.id },
+                    RouteRow(
+                        title = user.displayName,
+                        onClick = { editingId = user.id },
+                        subtitle = if (roleBelow) "${user.email}\n$role" else user.email,
+                        trailing = if (roleBelow) null else ({ Text(role, style = RouteText.t5) }),
                     )
-                    HorizontalDivider()
                 }
                 if (users.items.isEmpty()) {
                     item(key = "empty") {
@@ -451,7 +422,7 @@ fun UsersScreen(
                             Column {
                                 repeat(6) {
                                     PlaceRowSkeleton()
-                                    HorizontalDivider()
+                                    RouteDivider(Modifier.padding(horizontal = ScreenPadding))
                                 }
                             }
                         }
@@ -476,38 +447,26 @@ fun UsersScreen(
 
 @Composable
 private fun RoleDialog(user: User, isSelf: Boolean, onDismiss: () -> Unit, onPick: (UserRole) -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(user.displayName) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(
-                    user.email,
-                    Modifier.keepWordsWhole(listOf(user.email)),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                for (role in UserRole.entries) {
+    RouteDialog(
+        title = user.displayName,
+        onDismiss = onDismiss,
+        confirm = null,
+        dismiss = DialogAction(stringResource(Res.string.action_close), onClick = onDismiss),
+    ) {
+        Hint(user.email)
+        Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (role in UserRole.entries) {
+                RouteOption(
+                    title = stringResource(role.title),
+                    selected = user.knownRole == role,
+                    onClick = { onPick(role) },
+                    hint = stringResource(role.hint),
                     // Себя администратор разжаловать не может — сервер откажет, поэтому и не предлагаем.
-                    val allowed = !isSelf || role == UserRole.Admin
-                    ListItem(
-                        headlineContent = {
-                            val title = stringResource(role.title)
-                            Text(title, Modifier.keepWordsWhole(listOf(title)))
-                        },
-                        supportingContent = { Text(stringResource(role.hint)) },
-                        leadingContent = {
-                            RadioButton(selected = user.knownRole == role, onClick = null, enabled = allowed)
-                        },
-                        // Прозрачный фон: у окна свой цвет, отличный от цвета списков.
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        modifier = Modifier.clickable(enabled = allowed) { onPick(role) },
-                    )
-                }
+                    enabled = !isSelf || role == UserRole.Admin,
+                )
             }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(Res.string.action_close)) } },
-    )
+        }
+    }
 }
 
 private val UserRole.hint: StringResource

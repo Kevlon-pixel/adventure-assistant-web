@@ -3,16 +3,8 @@ package com.tripplanner.ui
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.List
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Place
-import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -20,7 +12,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
@@ -33,6 +25,10 @@ import com.tripplanner.res.tab_catalog
 import com.tripplanner.res.tab_map
 import com.tripplanner.res.tab_profile
 import com.tripplanner.res.tab_trips
+import com.tripplanner.ui.kit.NavItem
+import com.tripplanner.ui.kit.RouteIcons
+import com.tripplanner.ui.kit.RouteNavBar
+import com.tripplanner.ui.kit.RouteSnackbarHost
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
@@ -41,48 +37,36 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-private enum class HomeTab(val title: StringResource) {
-    Trips(Res.string.tab_trips),
-    Catalog(Res.string.tab_catalog),
-    Map(Res.string.tab_map),
-    Profile(Res.string.tab_profile),
+private enum class HomeTab(val title: StringResource, val icon: ImageVector) {
+    Trips(Res.string.tab_trips, RouteIcons.Trips),
+    Catalog(Res.string.tab_catalog, RouteIcons.Catalog),
+    Map(Res.string.tab_map, RouteIcons.Map),
+    Profile(Res.string.tab_profile, RouteIcons.User),
 }
 
+/** @param notices сообщение о поездке, экран которой только что закрылся */
 @Composable
 fun HomeScreen(
+    notices: SnackbarHostState,
     onOpenTrip: (String) -> Unit,
     onCreateTrip: () -> Unit,
     onOpenPlace: (String) -> Unit,
+    onArchive: () -> Unit,
     onModeratorPanel: () -> Unit,
     onAdminPanel: () -> Unit,
     onSignIn: () -> Unit,
 ) {
     var tabIndex by rememberSaveable { mutableIntStateOf(0) }
     val tab = HomeTab.entries[tabIndex]
-    val titles = HomeTab.entries.map { stringResource(it.title) }
     FirstRunNotificationPrompt()
     Scaffold(
+        snackbarHost = { RouteSnackbarHost(notices) },
         bottomBar = {
-            NavigationBar {
-                HomeTab.entries.forEachIndexed { index, item ->
-                    NavigationBarItem(
-                        selected = index == tabIndex,
-                        onClick = { tabIndex = index },
-                        icon = {
-                            Icon(
-                                when (item) {
-                                    HomeTab.Trips -> Icons.Default.DateRange
-                                    HomeTab.Catalog -> Icons.AutoMirrored.Filled.List
-                                    HomeTab.Map -> Icons.Default.Place
-                                    HomeTab.Profile -> Icons.Default.Person
-                                },
-                                contentDescription = null,
-                            )
-                        },
-                        label = { Text(titles[index], Modifier.padding(horizontal = 4.dp).keepWordsWhole(titles)) },
-                    )
-                }
-            }
+            RouteNavBar(
+                items = HomeTab.entries.map { NavItem(stringResource(it.title), it.icon) },
+                selected = tabIndex,
+                onSelect = { tabIndex = it },
+            )
         },
     ) { padding ->
         // Вкладки рисуют собственные верхние панели, поэтому учитывается только нижний отступ.
@@ -91,7 +75,7 @@ fun HomeScreen(
                 HomeTab.Trips -> TripsTab(onOpenTrip, onCreateTrip)
                 HomeTab.Catalog -> CatalogTab(onOpenPlace)
                 HomeTab.Map -> MapTab(onOpenPlace)
-                HomeTab.Profile -> ProfileTab(onModeratorPanel, onAdminPanel, onSignIn)
+                HomeTab.Profile -> ProfileTab(onArchive, onModeratorPanel, onAdminPanel, onSignIn)
             }
         }
     }

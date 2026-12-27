@@ -8,6 +8,7 @@ import com.tripplanner.model.TripDestination
 import com.tripplanner.model.TripItem
 import com.tripplanner.model.TripNote
 import com.tripplanner.model.TripSummary
+import kotlin.math.ceil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -22,6 +23,101 @@ import kotlinx.datetime.daysUntil
  * @property startTime время начала в виде «10:30»; null — не задано
  */
 data class PlannedTripItem(val place: Place, val dayIndex: Int, val startTime: String?, val durationMin: Int?)
+
+private const val SECONDS_IN_DAY = 24 * 60 * 60
+
+/** Шаг времени в плане дня: сервер, составляя план, так же округляет приход вверх. */
+private const val TIME_STEP_S = 5 * 60
+
+/** Тот же список, где пункт [at] и следующий за ним поменялись местами. */
+internal fun <T> List<T>.swapped(at: Int): List<T> = toMutableList().apply { add(at, removeAt(at + 1)) }
+
+/**
+ * Время начала по порядку для дня, в котором пункт [at] поменяли местами со следующим.
+ *
+ * Первый в паре получает меньшее из двух времён, второй начинается после него и дороги. Обычно меньшее —
+ * время прежнего первого; иначе день остался от перестановок, где время уходило вместе с местом.
+ * Пункты дальше сохраняют своё время, если к ним успевают, иначе начинаются позже. Неизвестная дорога
+ * не выдумывается: между парой остаётся прежний промежуток, а дальше пункты лишь не накладываются.
+ *
+ * Если кому-то пришлось бы начинаться уже после полуночи, время остаётся за позициями как было: сдвинуть
+ * только часть пунктов значило бы наложить их друг на друга.
+ */
+internal fun startsAfterSwap(day: List<TripItem>, at: Int, roads: Map<Pair<String, String>, Double>): List<LocalTime?> {
+    val kept = day.map { it.startTime }.toMutableList()
+    val upper = kept[at]
+    val lower = kept[at + 1]
+    if (upper == null && lower == null) return kept
+    // Время шло не по порядку: раньше в паре начинался её второй пункт.
+    val reversed = upper != null && lower != null && lower < upper
+    if (reversed) kept.add(at, kept.removeAt(at + 1))
+    val first = kept[at]?.toSecondOfDay()
+    val second = kept[at + 1]?.toSecondOfDay()
+
+    val order = day.swapped(at)
+    fun visit(index: Int) = (order[index].durationMin ?: 0) * 60
+    fun roadTo(index: Int) = roads[order[index - 1].id to order[index].id]
+
+    val starts = kept.map { it?.toSecondOfDay() }.toMutableList()
+    // Когда освободимся после первого в паре; null — времени у него нет.
+    val left = first?.plus(visit(at))
+    val road = roadTo(at + 1)
+    if (left != null && second != null) {
+        starts[at + 1] = when {
+            order[at].durationMin != null && road != null -> roundUp(left + road)
+            order[at].durationMin != null && order[at + 1].durationMin != null ->
+                left + (second - first - visit(if (reversed) at else at + 1)).coerceAtLeast(0)
+            // Сколько длится посещение, неизвестно: и промежуток тоже.
+            else -> maxOf(second, left)
+        }
+    }
+    var now = (starts[at + 1]?.toDouble() ?: ((left ?: 0) + (road ?: 0.0))) + visit(at + 1)
+    for (index in at + 2..order.lastIndex) {
+        now += roadTo(index) ?: 0.0
+        starts[index]?.let { start ->
+            val moved = if (start >= now) start else roundUp(now)
+            starts[index] = moved
+            now = moved.toDouble()
+        }
+        now += visit(index)
+    }
+    if (starts.any { it != null && it >= SECONDS_IN_DAY }) return kept
+    return starts.map { it?.let(LocalTime::fromSecondOfDay) }
+}
+
+/**
+ * Время начала пункта [item], который встаёт последним в день [day]; null — времени у него нет.
+ *
+ * Своё время остаётся, если к нему успевают после прежнего последнего. Иначе пункт начинается, когда тот
+ * закончится и пройдёт дорога; неизвестная дорога не выдумывается. Началось бы уже после полуночи — пункт
+ * остаётся без времени: прежнее снова поставило бы его раньше тех, за кем он идёт.
+ *
+ * @param roads дорога в секундах от пункта к следующему; чего нет — неизвестно
+ */
+internal fun startAtDayEnd(
+    day: List<TripItem>,
+    item: TripItem,
+    roads: Map<Pair<String, String>, Double> = emptyMap(),
+): LocalTime? {
+    val own = item.startTime ?: return null
+    // Когда освободимся; null — времени в этом дне ещё ни у кого нет. Неизвестная длительность считается нулём.
+    var free: Double? = null
+    for ((index, row) in day.withIndex()) {
+        val visit = (row.durationMin ?: 0) * 60
+        val start = row.startTime?.toSecondOfDay()
+        val road = if (index == 0) null else roads[day[index - 1].id to row.id]
+        // В днях, где время уже шло не по порядку, важен самый поздний конец.
+        free = if (start != null) maxOf(free ?: 0.0, (start + visit).toDouble()) else free?.plus((road ?: 0.0) + visit)
+    }
+    if (free == null) return own
+    val road = roads[day.last().id to item.id]
+    val arrive = free + (road ?: 0.0)
+    if (own.toSecondOfDay() >= arrive) return own
+    val start = if (road != null) roundUp(arrive) else ceil(arrive / 60).toInt() * 60
+    return if (start < SECONDS_IN_DAY) LocalTime.fromSecondOfDay(start) else null
+}
+
+private fun roundUp(seconds: Double): Int = ceil(seconds / TIME_STEP_S).toInt() * TIME_STEP_S
 
 /**
  * Поездки пользователя. Все операции работают с локальной базой — поэтому приложение
@@ -69,15 +165,14 @@ class TripRepository(
                 updatedAt = now,
                 destinations = existing?.destinations,
                 travelProfile = existing?.travelProfile,
+                archived = existing?.archived,
             )
             store.upsert(trip, dirty = true)
             // Поездку сократили — пункты из исчезнувших дней переезжают в конец последнего дня,
             // иначе они остались бы в базе, но пропали с экрана.
             val lastDay = startDate.daysUntil(endDate)
-            var position = nextPosition(trip.id, lastDay)
-            for (item in store.itemsAfterDay(trip.id, lastDay)) {
-                store.upsert(item.copy(dayIndex = lastDay, position = position++, updatedAt = now), dirty = true)
-            }
+            // Дорогу здесь не ждут: сохранение не должно зависеть от сети.
+            for (item in store.itemsAfterDay(trip.id, lastDay)) moveToDayEnd(item, lastDay, now)
             trip.id
         }
     }
@@ -144,6 +239,14 @@ class TripRepository(
         if (changed) sync.requestSync()
     }
 
+    /** Убирает поездку в архив до её окончания или возвращает оттуда. Если она уже там, ничего не записывается. */
+    suspend fun setArchived(id: String, archived: Boolean) = write {
+        store.transaction {
+            val trip = store.trip(id)?.takeIf { it.deletedAt == null && (it.archived == true) != archived }
+            if (trip != null) store.upsert(trip.copy(archived = archived, updatedAt = nowIso()), dirty = true)
+        }
+    }
+
     suspend fun deleteTrip(id: String) {
         write {
             val trip = store.trip(id) ?: return@write
@@ -193,35 +296,80 @@ class TripRepository(
         store.upsert(item.copy(deletedAt = now, updatedAt = now), dirty = true)
     }
 
-    /** Сдвигает пункт внутри дня: delta = -1 — выше, +1 — ниже. */
-    suspend fun moveItem(id: String, delta: Int) = write {
-        val item = store.item(id) ?: return@write
-        val day = store.itemsOfDay(item.tripId, item.dayIndex)
-        val from = day.indexOfFirst { it.id == id }
-        val to = from + delta
-        if (from < 0 || to !in day.indices) return@write
-        val reordered = day.toMutableList().apply { add(to, removeAt(from)) }
-        val now = nowIso()
-        store.transaction {
-            // Позиции перенумеровываются подряд; записываются только реально изменившиеся строки.
-            reordered.forEachIndexed { index, row ->
-                if (row.position != index) store.upsert(row.copy(position = index, updatedAt = now), dirty = true)
+    /**
+     * Меняет местами соседние пункты дня. Время начала остаётся за позицией и пересчитывается с учётом
+     * дороги ([startsAfterSwap]); порядок и время записываются одной правкой.
+     *
+     * Если [secondId] уже не идёт сразу за [firstId], ничего не меняется: нажатие относилось к прежнему порядку.
+     *
+     * @param roads дорога в секундах от пункта к следующему в новом порядке; чего нет — неизвестно
+     */
+    suspend fun swapItems(firstId: String, secondId: String, roads: Map<Pair<String, String>, Double> = emptyMap()) =
+        write {
+            store.transaction {
+                val first = store.item(firstId) ?: return@transaction
+                val day = store.itemsOfDay(first.tripId, first.dayIndex)
+                val at = day.indexOfFirst { it.id == firstId }
+                if (at < 0 || day.getOrNull(at + 1)?.id != secondId) return@transaction
+                val starts = startsAfterSwap(day, at, roads)
+                val now = nowIso()
+                // Позиции перенумеровываются подряд; записываются только реально изменившиеся строки.
+                day.swapped(at).forEachIndexed { index, row ->
+                    val changed = row.copy(position = index, startTime = starts[index])
+                    if (changed != row) store.upsert(changed.copy(updatedAt = now), dirty = true)
+                }
             }
         }
-    }
 
-    suspend fun moveItemToDay(id: String, dayIndex: Int) = write {
-        val item = store.item(id) ?: return@write
-        if (item.dayIndex == dayIndex) return@write
-        store.upsert(
-            item.copy(dayIndex = dayIndex, position = nextPosition(item.tripId, dayIndex), updatedAt = nowIso()),
-            dirty = true,
-        )
-    }
+    /**
+     * Переносит пункт в конец другого дня. День и время начала ([startAtDayEnd]) записываются одной правкой.
+     *
+     * @param roads дорога в секундах от пункта к следующему в новом дне; чего нет — неизвестно
+     */
+    suspend fun moveItemToDay(id: String, dayIndex: Int, roads: Map<Pair<String, String>, Double> = emptyMap()) =
+        write {
+            store.transaction {
+                val item = store.item(id)?.takeIf { it.deletedAt == null } ?: return@transaction
+                val trip = store.trip(item.tripId) ?: return@transaction
+                // Пока строилась дорога, поездку могли сократить: в исчезнувшем дне пункт пропал бы с экрана.
+                val day = dayIndex.coerceAtMost(trip.startDate.daysUntil(trip.endDate))
+                if (item.dayIndex != day) moveToDayEnd(item, day, nowIso(), roads)
+            }
+        }
 
     suspend fun setItemSchedule(id: String, startTime: LocalTime?, durationMin: Int?) = write {
         val item = store.item(id) ?: return@write
         store.upsert(item.copy(startTime = startTime, durationMin = durationMin, updatedAt = nowIso()), dirty = true)
+    }
+
+    /**
+     * Меняет время посещения пункта.
+     *
+     * @param shiftFollowing сдвинуть на ту же разницу начало следующих пунктов дня, у которых оно задано
+     * @return false — время посещения сохранено, но следующие пункты не тронуты: хотя бы один из них
+     *   начинался бы уже в другой день, а сдвинуть только часть значило бы наложить пункты друг на друга
+     */
+    suspend fun setItemDuration(id: String, durationMin: Int, shiftFollowing: Boolean): Boolean = write {
+        store.transaction {
+            val item = store.item(id)?.takeIf { it.deletedAt == null } ?: return@transaction true
+            // Прежнее время не задано — неизвестно, на сколько сдвигать.
+            val shiftS = if (shiftFollowing) (durationMin - (item.durationMin ?: durationMin)) * 60 else 0
+            val following = if (shiftS == 0) {
+                emptyList()
+            } else {
+                store.itemsOfDay(item.tripId, item.dayIndex).dropWhile { it.id != id }.drop(1).filter { it.startTime != null }
+            }
+            val starts = following.mapNotNull { it.startTime?.toSecondOfDay()?.plus(shiftS) }
+            val fits = starts.all { it in 0 until SECONDS_IN_DAY }
+            val now = nowIso()
+            store.upsert(item.copy(durationMin = durationMin, updatedAt = now), dirty = true)
+            if (fits) {
+                following.zip(starts) { row, start ->
+                    store.upsert(row.copy(startTime = LocalTime.fromSecondOfDay(start), updatedAt = now), dirty = true)
+                }
+            }
+            fits
+        }
     }
 
     // --- Заметки ---
@@ -284,6 +432,18 @@ class TripRepository(
     // --- Внутреннее ---
 
     private fun String?.trimmedOrNull(): String? = this?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** Вызывается внутри транзакции: день не изменится между чтением и записью. */
+    private fun moveToDayEnd(
+        item: TripItem,
+        dayIndex: Int,
+        now: String,
+        roads: Map<Pair<String, String>, Double> = emptyMap(),
+    ) {
+        val start = startAtDayEnd(store.itemsOfDay(item.tripId, dayIndex), item, roads)
+        val position = nextPosition(item.tripId, dayIndex)
+        store.upsert(item.copy(dayIndex = dayIndex, position = position, startTime = start, updatedAt = now), dirty = true)
+    }
 
     private fun nextPosition(tripId: String, dayIndex: Int): Int =
         (store.itemsOfDay(tripId, dayIndex).maxOfOrNull { it.position } ?: -1) + 1

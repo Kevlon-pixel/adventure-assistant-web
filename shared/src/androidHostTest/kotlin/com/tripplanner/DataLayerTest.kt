@@ -275,11 +275,11 @@ class DataLayerTest {
 
         assertEquals(listOf("Музей янтаря", "Королевские ворота"), order(0))
 
-        val gateItem = env.trips.observeItems(tripId).first().last().item.id
-        env.trips.moveItem(gateItem, -1)
+        val (museumItem, gateItem) = env.trips.observeItems(tripId).first().map { it.item.id }
+        env.trips.swapItems(museumItem, gateItem)
         assertEquals(listOf("Королевские ворота", "Музей янтаря"), order(0))
-        // Сдвиг за край списка ничего не меняет.
-        env.trips.moveItem(gateItem, -1)
+        // Повторное нажатие относилось к прежнему порядку и ничего не меняет.
+        env.trips.swapItems(museumItem, gateItem)
         assertEquals(listOf("Королевские ворота", "Музей янтаря"), order(0))
 
         env.trips.moveItemToDay(gateItem, 1)

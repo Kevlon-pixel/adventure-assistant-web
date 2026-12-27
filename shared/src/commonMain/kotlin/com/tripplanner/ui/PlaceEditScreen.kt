@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -11,23 +12,13 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -37,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -67,12 +59,14 @@ import com.tripplanner.res.place_edit_photo
 import com.tripplanner.res.place_edit_photo_remove
 import com.tripplanner.res.place_edit_point
 import com.tripplanner.res.place_edit_point_hint
-import com.tripplanner.res.place_edit_popularity
 import com.tripplanner.res.place_edit_popularity_hint
+import com.tripplanner.res.place_edit_popularity_less
+import com.tripplanner.res.place_edit_popularity_more
+import com.tripplanner.res.place_edit_popularity_title
+import com.tripplanner.res.place_edit_popularity_value
 import com.tripplanner.res.place_edit_published
 import com.tripplanner.res.place_edit_published_hint
-import com.tripplanner.res.place_edit_visit_default
-import com.tripplanner.res.place_edit_visit_default_value
+import com.tripplanner.res.place_edit_visit_auto
 import com.tripplanner.res.place_edit_wikipedia
 import com.tripplanner.res.place_failed
 import com.tripplanner.res.place_hours
@@ -84,6 +78,19 @@ import com.tripplanner.ui.base.StateViewModel
 import com.tripplanner.ui.base.UiText
 import com.tripplanner.ui.base.ready
 import com.tripplanner.ui.base.toUiText
+import com.tripplanner.ui.kit.DialogAction
+import com.tripplanner.ui.kit.RouteButton
+import com.tripplanner.ui.kit.RouteChip
+import com.tripplanner.ui.kit.RouteDialog
+import com.tripplanner.ui.kit.RouteField
+import com.tripplanner.ui.kit.RouteHeader
+import com.tripplanner.ui.kit.RouteRow
+import com.tripplanner.ui.kit.RouteShapes
+import com.tripplanner.ui.kit.RouteSnackbarHost
+import com.tripplanner.ui.kit.RouteStepper
+import com.tripplanner.ui.kit.RouteSwitch
+import com.tripplanner.ui.kit.RouteTextButton
+import com.tripplanner.ui.kit.ScreenPadding
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.delete
 import kotlin.math.abs
@@ -102,6 +109,21 @@ private const val NEW_POINT_ZOOM = 12.0
 private const val POINT_EPSILON_DEG = 1e-6
 
 private val VISIT_MINUTES = 5..1440
+
+/** Шаг известности в процентах. */
+private const val POPULARITY_STEP = 5
+
+/** Ближайшее меньшее значение, кратное шагу; null — меньше некуда. */
+internal fun popularityBelow(popularity: Float): Float? {
+    val percent = (popularity * 100).roundToInt()
+    return if (percent <= 0) null else (percent - 1) / POPULARITY_STEP * POPULARITY_STEP / 100f
+}
+
+/** Ближайшее большее значение, кратное шагу; null — больше некуда. */
+internal fun popularityAbove(popularity: Float): Float? {
+    val percent = (popularity * 100).roundToInt()
+    return if (percent >= 100) null else (percent / POPULARITY_STEP + 1) * POPULARITY_STEP / 100f
+}
 
 /** Пустая строка формы — отсутствие значения. */
 private fun String.orNull(): String? = trim().ifEmpty { null }
@@ -153,7 +175,7 @@ data class PlaceForm(
             phone = phone.orNull(),
             wikipediaUrl = wikipediaUrl.orNull(),
             visitDurationMin = visitMinutes.toIntOrNull()?.takeIf { it != category.defaultVisitMin },
-            // Два знака достаточно; заодно ползунок не плодит значения вроде 0.30000001.
+            // Два знака достаточно; заодно не уходят значения вроде 0.30000001.
             popularity = (popularity * 100).roundToInt() / 100.0,
             imageUrl = imageUrl,
             isPublished = published,
@@ -289,14 +311,12 @@ fun PlaceEditScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(stringResource(if (model.isNew) Res.string.place_edit_new else Res.string.place_edit_existing))
-                },
-                navigationIcon = { BackButton(onBack) },
+            RouteHeader(
+                stringResource(if (model.isNew) Res.string.place_edit_new else Res.string.place_edit_existing),
+                onBack = onBack,
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { RouteSnackbarHost(snackbar) },
     ) { padding ->
         val setup = state.setup.value
         if (setup == null) {
@@ -312,20 +332,25 @@ fun PlaceEditScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .consumeWindowInsets(padding)
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
+                .padding(ScreenPadding),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Field(stringResource(Res.string.category_name), form.name) { model.edit { copy(name = it) } }
 
             Section(stringResource(Res.string.place_edit_category)) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    modifier = Modifier.selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     for (category in setup.categories) {
-                        FilterChip(
+                        RouteChip(
+                            text = category.name,
                             selected = category == form.category,
                             onClick = { model.edit { copy(category = category) } },
-                            label = { Text(category.name) },
+                            role = Role.RadioButton,
                         )
                     }
                 }
@@ -336,7 +361,7 @@ fun PlaceEditScreen(
                     start = setup.mapStart,
                     zoom = if (model.isNew) NEW_POINT_ZOOM else EXISTING_POINT_ZOOM,
                     onMove = model::onMapMoved,
-                    modifier = Modifier.fillMaxWidth().height(260.dp).clip(RoundedCornerShape(12.dp)),
+                    modifier = Modifier.fillMaxWidth().height(260.dp).clip(RouteShapes.Control),
                 )
                 Hint(form.point?.let(::formatCoordinates) ?: stringResource(Res.string.place_edit_point_hint))
             }
@@ -357,32 +382,28 @@ fun PlaceEditScreen(
                 model.edit { copy(wikipediaUrl = it) }
             }
 
-            OutlinedTextField(
+            RouteField(
                 value = form.visitMinutes,
                 onValueChange = { value -> model.edit { copy(visitMinutes = value.filter(Char::isDigit).take(4)) } },
-                label = { Text(stringResource(Res.string.category_visit)) },
-                supportingText = {
-                    val typical = form.category?.defaultVisitMin
-                    Text(
-                        if (typical == null) {
-                            stringResource(Res.string.place_edit_visit_default)
-                        } else {
-                            stringResource(Res.string.place_edit_visit_default_value, typical)
-                        },
-                    )
-                },
+                label = stringResource(Res.string.category_visit),
+                hint = stringResource(Res.string.place_edit_visit_auto),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
             )
 
-            Column {
-                Text(
-                    stringResource(Res.string.place_edit_popularity, (form.popularity * 100).roundToInt()),
-                    style = MaterialTheme.typography.titleMedium,
+            Section(
+                stringResource(Res.string.place_edit_popularity_title),
+                stringResource(Res.string.place_edit_popularity_hint),
+            ) {
+                fun change(to: Float?): (() -> Unit)? = to?.let { { model.edit { copy(popularity = it) } } }
+                RouteStepper(
+                    text = stringResource(
+                        Res.string.place_edit_popularity_value, (form.popularity * 100).roundToInt(),
+                    ),
+                    lessLabel = stringResource(Res.string.place_edit_popularity_less),
+                    moreLabel = stringResource(Res.string.place_edit_popularity_more),
+                    onLess = change(popularityBelow(form.popularity)),
+                    onMore = change(popularityAbove(form.popularity)),
                 )
-                Hint(stringResource(Res.string.place_edit_popularity_hint))
-                Slider(value = form.popularity, onValueChange = { model.edit { copy(popularity = it) } })
             }
 
             Section(stringResource(Res.string.place_edit_photo)) {
@@ -390,7 +411,7 @@ fun PlaceEditScreen(
                     NetworkImage(
                         url = LocalImageUrls.current.full(url),
                         contentDescription = null,
-                        modifier = Modifier.fillMaxWidth().height(180.dp).clip(RoundedCornerShape(12.dp)),
+                        modifier = Modifier.fillMaxWidth().height(180.dp).clip(RouteShapes.Control),
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -399,50 +420,46 @@ fun PlaceEditScreen(
                     }
                     when {
                         state.uploading -> Skeleton { Bone(Modifier.size(width = 120.dp, height = 14.dp)) }
-                        form.imageUrl != null -> TextButton(onClick = { model.edit { copy(imageUrl = null) } }) {
-                            Text(stringResource(Res.string.place_edit_photo_remove))
-                        }
+                        form.imageUrl != null -> RouteTextButton(
+                            stringResource(Res.string.place_edit_photo_remove),
+                            { model.edit { copy(imageUrl = null) } },
+                            Modifier.padding(start = 8.dp),
+                        )
                     }
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(stringResource(Res.string.place_edit_published), style = MaterialTheme.typography.titleMedium)
-                    Hint(stringResource(Res.string.place_edit_published_hint))
-                }
-                Switch(checked = form.published, onCheckedChange = { model.edit { copy(published = it) } })
-            }
+            PublishedRow(form.published) { model.edit { copy(published = it) } }
 
-            Button(onClick = model::save, enabled = state.canSave, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(Res.string.action_save))
-            }
+            RouteButton(
+                text = stringResource(Res.string.action_save),
+                onClick = model::save,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = state.canSave || state.saving,
+                busy = state.saving,
+            )
             if (!model.isNew) {
-                OutlinedButton(
+                RouteTextButton(
+                    text = stringResource(Res.string.place_edit_delete),
                     onClick = { confirmingDelete = true },
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    danger = true,
                     enabled = !state.saving,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(stringResource(Res.string.place_edit_delete), color = MaterialTheme.colorScheme.error)
-                }
+                )
             }
         }
     }
 
     if (confirmingDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmingDelete = false },
-            title = { Text(stringResource(Res.string.place_edit_delete_title)) },
-            text = { Text(stringResource(Res.string.place_edit_delete_text)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmingDelete = false
-                    model.delete()
-                }) { Text(stringResource(Res.string.action_delete)) }
+        RouteDialog(
+            title = stringResource(Res.string.place_edit_delete_title),
+            text = stringResource(Res.string.place_edit_delete_text),
+            onDismiss = { confirmingDelete = false },
+            confirm = DialogAction(stringResource(Res.string.action_delete), danger = true) {
+                confirmingDelete = false
+                model.delete()
             },
-            dismissButton = {
-                TextButton(onClick = { confirmingDelete = false }) { Text(stringResource(Res.string.action_cancel)) }
-            },
+            dismiss = DialogAction(stringResource(Res.string.action_cancel)) { confirmingDelete = false },
         )
     }
 }
@@ -455,13 +472,25 @@ private fun Field(
     minLines: Int = 1,
     onChange: (String) -> Unit,
 ) {
-    OutlinedTextField(
+    RouteField(
         value = value,
         onValueChange = onChange,
-        label = { Text(label) },
+        label = label,
         keyboardOptions = KeyboardOptions(keyboardType = keyboard),
         singleLine = minLines == 1,
         minLines = minLines,
-        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/** Переключатель «Показывать в каталоге»: строка формы, без значка и полей по бокам. */
+@Composable
+private fun PublishedRow(published: Boolean, onChange: (Boolean) -> Unit) {
+    RouteRow(
+        title = stringResource(Res.string.place_edit_published),
+        modifier = Modifier.toggleable(published, role = Role.Switch, onValueChange = onChange),
+        subtitle = stringResource(Res.string.place_edit_published_hint),
+        divider = false,
+        inset = 0.dp,
+        trailing = { RouteSwitch(published) },
     )
 }

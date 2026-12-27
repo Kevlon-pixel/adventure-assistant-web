@@ -1,5 +1,6 @@
 package com.tripplanner
 
+import androidx.lifecycle.SavedStateHandle
 import com.russhwolf.settings.MapSettings
 import com.tripplanner.data.Api
 import com.tripplanner.data.DestinationRepository
@@ -8,11 +9,16 @@ import com.tripplanner.data.createHttpClient
 import com.tripplanner.model.Destination
 import com.tripplanner.model.GeoPoint
 import com.tripplanner.res.Res
+import com.tripplanner.res.country_unavailable
 import com.tripplanner.res.error_no_connection
+import com.tripplanner.ui.canPick
 import com.tripplanner.ui.AutoFillProblem
 import com.tripplanner.ui.CityPick
+import com.tripplanner.ui.MapCamera
+import com.tripplanner.ui.MapFocus
 import com.tripplanner.ui.TripWizardState
 import com.tripplanner.ui.TripWizardViewModel
+import com.tripplanner.ui.WhereStage
 import com.tripplanner.ui.WizardStep
 import com.tripplanner.ui.base.uiText
 import com.tripplanner.ui.placeLine
@@ -37,16 +43,30 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDate
 
-/** Мастер новой поездки: выбор городов и дат с сервером-заглушкой. */
+private val TODAY = LocalDate(2027, 1, 1)
+private const val COUNTRIES = """[{"code":"JP","name":"Япония","lat":36.0,"lon":138.0},
+    {"code":"RU","name":"Россия","lat":60.0,"lon":100.0},{"code":"BL","name":"Белёвия","lat":1.0,"lon":2.0},
+    {"code":"SO","name":"Южная Осония","lat":3.0,"lon":4.0}]"""
+
+/** Мастер новой поездки: выбор страны, городов и дат с сервером-заглушкой. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class TripWizardTest : ScreenModelTest() {
-    /** [server] получает путь и параметры запроса, возвращает код и JSON либо null — «нет сети». */
-    private inner class WizardEnv(server: suspend (path: String, params: Map<String, String>) -> Pair<Int, String>?) {
+    /**
+     * [server] получает путь и параметры запроса, возвращает код и JSON либо null — «нет сети».
+     * Список стран отдаёт [countries], в [calls] этих запросов нет.
+     */
+    private inner class WizardEnv(
+        countries: suspend () -> Pair<Int, String>? = { 200 to COUNTRIES },
+        saved: SavedStateHandle = SavedStateHandle(),
+        today: () -> LocalDate = { TODAY },
+        server: suspend (path: String, params: Map<String, String>) -> Pair<Int, String>?,
+    ) {
         val calls = CopyOnWriteArrayList<Map<String, String>>()
         private val engine = MockEngine { request ->
             val params = request.url.parameters.entries().associate { it.key to it.value.first() }
-            calls += params
-            val (status, body) = server(request.url.encodedPath.substringAfterLast('/'), params)
+            val path = request.url.encodedPath.substringAfterLast('/')
+            if (path != "countries") calls += params
+            val (status, body) = (if (path == "countries") countries() else server(path, params))
                 ?: throw IOException("offline")
             respond(
                 body,
@@ -60,6 +80,7 @@ class TripWizardTest : ScreenModelTest() {
         private val rest = Env { _, _ -> null }
         val model = TripWizardViewModel(
             DestinationRepository(Api(session, createHttpClient(engine))), rest.areas, rest.catalog, rest.trips, emptyList(),
+            saved, today,
         ).tracked()
     }
 
@@ -86,8 +107,9 @@ class TripWizardTest : ScreenModelTest() {
         }
     }
 
-    private fun city(id: Int?, name: String, lat: Double = 40.0, lon: Double = 40.0) =
-        """{"id":$id,"name":"$name","region":null,"country_code":null,"country":null,
+    private fun city(id: Int?, name: String, lat: Double = 40.0, lon: Double = 40.0, country: Pair<String, String>? = null) =
+        """{"id":$id,"name":"$name","region":null,"country_code":${country?.let { "\"${it.first}\"" }},
+            "country":${country?.let { "\"${it.second}\"" }},
             "lat":$lat,"lon":$lon,"population":null,"radius_km":5.0}"""
 
     /** Мастер, в котором уже выбраны города с этими названиями. */
@@ -104,6 +126,207 @@ class TripWizardTest : ScreenModelTest() {
     }
 
     private fun TripWizardState.names() = cities.map { it.name }
+
+    // --- Страна ---
+
+    @Test
+    fun countryIsFoundByNameOnDevice() = runTest(dispatcher) {
+        val env = WizardEnv { _, _ -> null }
+        assertEquals(WhereStage.Country, env.model.state.value.whereStage)
+        env.model.await { it.countries.value != null }
+        // По алфавиту, «ё» — рядом с «е».
+        assertEquals(listOf("Белёвия", "Россия", "Южная Осония", "Япония"), env.model.state.value.foundCountries.map { it.name })
+
+        env.model.searchCountry(" БЕЛЕ")
+        assertEquals(listOf("BL"), env.model.state.value.foundCountries.map { it.code })
+        // Сначала страны, которые начинаются с введённого.
+        env.model.searchCountry("я")
+        assertEquals(listOf("Япония", "Белёвия", "Россия", "Южная Осония"), env.model.state.value.foundCountries.map { it.name })
+        env.model.searchCountry("ывап")
+        assertTrue(env.model.state.value.foundCountries.isEmpty())
+        assertTrue(env.calls.isEmpty())
+    }
+
+    @Test
+    fun countryIsFoundByOtherNames() = runTest(dispatcher) {
+        val answer = """[{"code":"RU","name":"Россия","lat":60.0,"lon":100.0,"aliases":["Russia","Российская Федерация"]},
+            {"code":"BY","name":"Беларусь","lat":53.0,"lon":28.0,"aliases":["Belarus","Белоруссия","Берёзовия"]},
+            {"code":"JP","name":"Япония","lat":36.0,"lon":138.0}]"""
+        val env = WizardEnv(countries = { 200 to answer }) { _, _ -> null }
+        env.model.await { it.countries.value != null }
+        fun found(query: String): List<String> {
+            env.model.searchCountry("")
+            env.model.searchCountry(query)
+            return env.model.state.value.foundCountries.map { it.name }
+        }
+        assertEquals(listOf("Россия"), found("RUSS"))
+        assertEquals(listOf("Беларусь"), found("березо"))
+        assertEquals(listOf("Беларусь"), found("белорус"))
+        // Начало любого названия важнее середины: «Russia» раньше, чем «Belarus».
+        assertEquals(listOf("Россия", "Беларусь"), found("rus"))
+        // Сервер прежней версии других названий не прислал: страна ищется по своему.
+        assertEquals(listOf("Япония"), found("япон"))
+        assertTrue(found("japan").isEmpty())
+    }
+
+    private suspend fun TripWizardViewModel.choose(code: String) =
+        chooseCountry(await { it.countries.value != null }.countries.value!!.single { it.code == code })
+
+    @Test
+    fun cityIsSearchedInsideChosenCountryUntilItIsChanged() = runTest(dispatcher) {
+        val env = WizardEnv { _, params -> 200 to "[${city(1, params.getValue("q"), country = "JP" to "Япония")}]" }
+        env.model.choose("JP")
+        assertEquals(WhereStage.Map, env.model.state.value.whereStage)
+        assertEquals(GeoPoint(36.0, 138.0), env.model.camera.center)
+
+        env.model.addFromSearch("Киото")
+        env.model.search("Осака")
+        env.model.await { it.results != null }
+        assertEquals(listOf<String?>("JP", "JP"), env.calls.map { it["country"] })
+
+        // Следующий город — в другой стране, потом — без страны; выбранные города остаются.
+        env.model.openCountries()
+        env.model.choose("RU")
+        assertEquals("", env.model.state.value.query)
+        env.model.search("Тверь")
+        env.model.await { it.results != null }
+        env.model.openCountries()
+        env.model.chooseCountry(null)
+        env.model.search("Ялта")
+        env.model.await { it.results != null }
+        assertEquals(listOf("JP", "JP", "RU", null), env.calls.map { it["country"] })
+        assertEquals(listOf("Киото"), env.model.state.value.names())
+    }
+
+    @Test
+    fun tapInAnotherCountrySwitchesToIt() = runTest(dispatcher) {
+        var answer = city(5, "Тверь", country = "RU" to "Россия")
+        val env = WizardEnv { _, _ -> 200 to answer }
+        suspend fun tap() = env.model.run {
+            pick(GeoPoint(56.0, 36.0), null)
+            await { it.pick is CityPick.Found }.country?.name
+        }
+        env.model.choose("JP")
+        assertEquals("Россия", tap())
+        env.model.addPicked()
+        assertEquals(listOf("Тверь"), env.model.state.value.names())
+
+        // Страны нет в списке — название берётся у самого города.
+        answer = city(6, "Рим", country = "IT" to "Италия")
+        assertEquals("Италия", tap())
+        // У города страна не указана: ему она не приписывается, поиск идёт по всему миру.
+        answer = city(7, "Симферополь")
+        assertNull(tap())
+        assertNull((env.model.state.value.pick as CityPick.Found).city.country)
+        // По всему миру — так по всему миру: нажатие поиск не сужает.
+        answer = city(5, "Тверь", country = "RU" to "Россия")
+        assertNull(tap())
+    }
+
+    @Test
+    fun wizardWorksWithoutCountries() = runTest(dispatcher) {
+        // Нет связи; сервер прежней версии: такого адреса нет либо «countries» принят за номер города.
+        for (refusal in listOf(null, 404 to """{"detail":"Not Found"}""", 422 to """{"detail":"invalid"}""")) {
+            var works = false
+            val env = WizardEnv(countries = { if (works) 200 to COUNTRIES else refusal }) { _, params ->
+                200 to "[${city(1, params.getValue("q"))}]"
+            }
+            val reason = if (refusal == null) Res.string.error_no_connection else Res.string.country_unavailable
+            assertEquals(uiText(reason), env.model.await { it.countries.error != null }.countries.error)
+            env.model.chooseCountry(null)
+            env.model.addFromSearch("Рим")
+            assertNull(env.calls.single()["country"])
+            assertTrue(env.model.state.value.canGoOn)
+
+            works = true
+            env.model.openCountries()
+            assertEquals(4, env.model.await { it.countries.value != null }.countries.value!!.size)
+            assertNull(env.model.state.value.countries.error)
+        }
+    }
+
+    @Test
+    fun countrySurvivesProcessDeath() = runTest(dispatcher) {
+        val saved = SavedStateHandle()
+        val env = WizardEnv(saved = saved) { _, _ -> null }
+        env.model.choose("JP")
+        testScheduler.runCurrent()
+
+        val copy = SavedStateHandle(mapOf(TripWizardViewModel.SAVED_KEY to saved.get<String>(TripWizardViewModel.SAVED_KEY)))
+        val restored = WizardEnv(countries = { null }, saved = copy) { _, params -> 200 to "[${city(1, params.getValue("q"))}]" }
+        assertEquals(WhereStage.Map to "Япония", restored.model.state.value.let { it.whereStage to it.country?.name })
+        assertEquals(GeoPoint(36.0, 138.0), restored.model.camera.center)
+        restored.model.search("Киото")
+        restored.model.await { it.results != null }
+        assertEquals("JP", restored.calls.single()["country"])
+    }
+
+    @Test
+    fun backFromMapReturnsToCountriesUntilCityIsChosen() = runTest(dispatcher) {
+        val env = WizardEnv { _, _ -> null }
+        env.model.choose("JP")
+        env.model.back()
+        assertEquals(WhereStage.Country, env.model.state.value.whereStage)
+        env.model.searchCountry("Рос")
+        env.model.back()
+        assertEquals("", env.model.state.value.countryQuery)
+        env.model.back()
+        assertTrue(env.model.state.value.closed)
+    }
+
+    @Test
+    fun backFromMapLeadsToCountriesAndKeepsAddedCities() = runTest(dispatcher) {
+        val env = WizardEnv { _, params -> 200 to "[${city(1, params.getValue("q"), country = "JP" to "Япония")}]" }
+        env.model.choose("JP")
+        env.model.addFromSearch("Киото")
+        env.model.search("Осака")
+        env.model.pick(env.model.await { it.results != null }.results!!.first())
+
+        // Стрелка сначала закрывает предложенный город и только потом ведёт к странам — туда же, куда кнопка.
+        env.model.back()
+        assertEquals(WhereStage.Map to null, env.model.state.value.let { it.whereStage to it.pick })
+        env.model.back()
+        assertEquals(WhereStage.Country to "JP", env.model.state.value.let { it.whereStage to it.country?.code })
+        assertEquals(listOf("Киото"), env.model.state.value.names())
+        // Дальше назад — уже выход: города без вопроса не теряются.
+        env.model.back()
+        assertTrue(env.model.state.value.confirmingExit)
+        env.model.stay()
+        env.model.choose("RU")
+        assertEquals(listOf("Киото"), env.model.state.value.names())
+
+        // Кнопка уводит с карты сразу, вместе с недописанным поиском.
+        env.model.search("Тв")
+        env.model.openCountries()
+        assertEquals(WhereStage.Country to "", env.model.state.value.let { it.whereStage to it.query })
+    }
+
+    @Test
+    fun cancelledCountryShowsWholeWorldAgain() = runTest(dispatcher) {
+        val env = WizardEnv { _, params -> 200 to "[${city(1, params.getValue("q"), country = "JP" to "Япония")}]" }
+        val world = env.model.camera
+        env.model.choose("JP")
+        env.model.addFromSearch("Киото")
+        env.model.search("Осака")
+        env.model.pick(env.model.await { it.results != null }.results!!.first())
+        env.model.search("Нара")
+        env.model.cameraMoved(MapCamera(GeoPoint(35.0, 135.0), 9.0))
+
+        env.model.resetCountry()
+
+        val state = env.model.state.value
+        assertEquals(WhereStage.Map, state.whereStage)
+        assertNull(state.country)
+        assertNull(state.pick)
+        assertEquals("", state.query)
+        assertEquals(listOf("Киото"), state.names())
+        assertEquals(world, env.model.camera)
+        // Карта на экране уже открыта: её переводят туда же и в том же масштабе.
+        assertEquals(MapFocus(world.center, world.zoom), state.focus)
+        env.model.search("Рим")
+        env.model.await { it.results != null }
+        assertNull(env.calls.last()["country"])
+    }
 
     // --- Куда ---
 
@@ -178,7 +401,7 @@ class TripWizardTest : ScreenModelTest() {
         assertEquals("Тбилиси", env.calls.single()["name"])
         assertEquals(44.8, env.calls.single().getValue("lon").toDouble(), 1e-6)
         assertNull(pick.nearestTo)
-        assertEquals(GeoPoint(41.69, 44.83), env.model.state.value.focus)
+        assertEquals(GeoPoint(41.69, 44.83), env.model.state.value.focus?.point)
     }
 
     @Test
@@ -312,6 +535,55 @@ class TripWizardTest : ScreenModelTest() {
         // Ровно 366 дней ещё подходят.
         model.setDates(LocalDate(2027, 5, 1), LocalDate(2028, 4, 30))
         assertTrue(model.state.value.canGoOn)
+    }
+
+    @Test
+    fun tripCannotStartBeforeToday() = runTest(dispatcher) {
+        val model = withCities("Рим")
+        model.next()
+        val state = model.state.value
+        assertFalse(state.canPick(LocalDate(2026, 12, 31)))
+        assertTrue(state.canPick(TODAY))
+        assertEquals(listOf(false, true, true), listOf(2026, 2027, 2028).map { state.canPick(LocalDate(it, 6, 1)) })
+
+        model.setDates(LocalDate(2026, 12, 31), LocalDate(2027, 1, 3))
+        assertTrue(model.state.value.startsInPast)
+        assertFalse(model.state.value.canGoOn)
+        model.next()
+        assertEquals(WizardStep.When, model.state.value.step)
+        model.setDates(TODAY, null)
+        model.next()
+        assertEquals(WizardStep.Start, model.state.value.step)
+    }
+
+    @Test
+    fun draftWithPastDatesReturnsToCalendar() = runTest(dispatcher) {
+        val saved = SavedStateHandle()
+        var today = TODAY
+        val env = WizardEnv(saved = saved, today = { today }) { _, params ->
+            200 to "[${city(params.getValue("q").length, params.getValue("q"))}]"
+        }
+        env.model.addFromSearch("Рим")
+        env.model.addFromSearch("Осло")
+        env.model.next()
+        env.model.setDates(TODAY, LocalDate(2027, 1, 4))
+        env.model.next()
+        env.model.next()
+        assertEquals(WizardStep.Start, env.model.state.value.step)
+        testScheduler.runCurrent()
+
+        val copy = SavedStateHandle(mapOf(TripWizardViewModel.SAVED_KEY to saved.get<String>(TripWizardViewModel.SAVED_KEY)))
+        val restored = WizardEnv(saved = copy, today = { LocalDate(2027, 1, 2) }) { _, _ -> null }.model.state.value
+        assertEquals(WizardStep.When, restored.step)
+        assertTrue(restored.showsCalendar)
+        assertFalse(restored.canGoOn)
+        assertEquals(listOf("Рим", "Осло"), restored.names())
+
+        // День сменился, пока приложение было свёрнуто.
+        today = LocalDate(2027, 1, 2)
+        env.model.setVisible(false)
+        env.model.setVisible(true)
+        assertEquals(WizardStep.When, env.model.state.value.step)
     }
 
     /** Подтверждённые даты заменили на [end] и, не исправив, сходили к городам и обратно. */

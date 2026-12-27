@@ -1,6 +1,7 @@
 package com.tripplanner
 
 import androidx.lifecycle.viewModelScope
+import app.cash.sqldelight.db.SqlDriver
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import com.russhwolf.settings.MapSettings
 import com.tripplanner.data.Api
@@ -85,6 +86,7 @@ abstract class ScreenModelTest {
     protected class Env(
         // Фоновая синхронизация в тестах отключена: область уже отменена.
         syncScope: CoroutineScope = CoroutineScope(Job().apply { cancel() }),
+        driver: SqlDriver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { AppDatabase.Schema.create(it) },
         private val server: suspend (call: String, body: String) -> Pair<HttpStatusCode, String>?,
     ) {
         /** Запросы вместе с телом. */
@@ -94,7 +96,7 @@ abstract class ScreenModelTest {
         @Volatile
         var retryAfterS = 0
         val session = SessionStore(MapSettings()).apply { serverUrl = "http://test" }
-        val store = LocalStore(JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { AppDatabase.Schema.create(it) })
+        val store = LocalStore(driver)
         private val api = Api(
             session,
             createHttpClient(

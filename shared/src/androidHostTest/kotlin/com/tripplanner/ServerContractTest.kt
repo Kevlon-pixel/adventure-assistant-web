@@ -140,7 +140,8 @@ class ServerContractTest {
         assertTrue(synced.rejected.isEmpty(), "rejected: ${synced.rejected}")
         assertTrue(synced.cursor > 0)
         val returnedTrip = synced.trips.single()
-        assertEquals(trip.copy(updatedAt = returnedTrip.updatedAt), returnedTrip)
+        // Признак архива не прислан: новая поездка на сервере не в архиве.
+        assertEquals(trip.copy(updatedAt = returnedTrip.updatedAt, archived = false), returnedTrip)
         val returnedItem = synced.items.single()
         assertEquals(item.copy(updatedAt = returnedItem.updatedAt), returnedItem)
         assertEquals("Заметка", synced.notes.single().text)
@@ -152,6 +153,20 @@ class ServerContractTest {
         val kept = api.sync(SyncRequest(0, listOf(renamed), emptyList(), emptyList())).trips.single()
         assertEquals("Переименована", kept.title)
         assertEquals(trip.destinations to trip.travelProfile, kept.destinations to kept.travelProfile)
+        // Архив: второе устройство узнаёт о нём после своего курсора; правка без признака его не снимает.
+        val otherDevice = Api(SessionStore(MapSettings()).apply { this.serverUrl = url; saveTokens(api.login(email, "contract-test-1").tokens) })
+        var otherCursor = otherDevice.sync(SyncRequest(0, emptyList(), emptyList(), emptyList())).cursor
+        suspend fun seenByOther(sent: Trip): Trip {
+            val answer = api.sync(SyncRequest(0, listOf(sent), emptyList(), emptyList()))
+            assertTrue(answer.rejected.isEmpty(), "rejected: ${answer.rejected}")
+            val pulled = otherDevice.sync(SyncRequest(otherCursor, emptyList(), emptyList(), emptyList()))
+            otherCursor = pulled.cursor
+            return pulled.trips.single().also { assertEquals(answer.trips.single(), it) }
+        }
+        assertEquals(true, seenByOther(kept.copy(archived = true, updatedAt = nowIso())).archived)
+        val edited = seenByOther(kept.copy(title = "Из архива", archived = null, updatedAt = nowIso()))
+        assertEquals("Из архива" to true, edited.title to edited.archived)
+        assertEquals(false, seenByOther(edited.copy(archived = false, updatedAt = nowIso())).archived)
         // Способ не выбран — поле в ответе всё равно есть.
         val plain = trip.copy(id = newId(), travelProfile = null, updatedAt = nowIso())
         val unset = api.sync(SyncRequest(synced.cursor, listOf(plain), emptyList(), emptyList()))

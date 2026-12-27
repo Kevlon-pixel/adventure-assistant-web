@@ -21,20 +21,24 @@ import kotlinx.datetime.LocalTime
 
 /** База прежней версии обновляется без потерь. Исходная — снимок схемы, с которым работало старое приложение. */
 class DatabaseMigrationTest {
-    private val file = File.createTempFile("planner", ".db").also {
-        File("src/commonMain/sqldelight/databases/1.db").copyTo(it, overwrite = true)
-    }
+    private val file = File.createTempFile("planner", ".db")
 
     @AfterTest
     fun deleteDatabase() {
         file.delete()
     }
 
+    /** База, созданная приложением, когда версия схемы была [version]. */
+    private fun snapshot(version: Int): JdbcSqliteDriver {
+        File("src/commonMain/sqldelight/databases/$version.db").copyTo(file, overwrite = true)
+        return JdbcSqliteDriver("jdbc:sqlite:${file.absolutePath}")
+    }
+
     private val points = listOf(GeoPoint(54.7220, 20.5226), GeoPoint(54.7141, 20.5336))
 
     /** Наполняет старую базу так, как это делало старое приложение, и обновляет её. */
     private fun upgraded(vararg extra: String): LocalStore {
-        val driver = JdbcSqliteDriver("jdbc:sqlite:${file.absolutePath}")
+        val driver = snapshot(1)
         val rows = listOf(
             """INSERT INTO place(id, json) VALUES ('place-1', '{"id":"place-1","name":"Музей янтаря","category":"museum",
                 "lat":54.722,"lon":20.5226,"visit_duration_min":90,"popularity":0.8}')""",
@@ -89,6 +93,36 @@ class DatabaseMigrationTest {
         assertEquals("42", store.value("sync_cursor"))
         assertEquals("[]", store.value("categories"))
         assertEquals("1", store.value("refetch_trips"))
+    }
+
+    @Test
+    fun tripsOfVersionTwoStayAndTheirArchiveMarkIsUnknown() = runTest {
+        val driver = snapshot(2)
+        val rows = listOf(
+            """INSERT INTO trip VALUES ('sent', 'Токио', 'Описание', '2026-11-30', '2026-12-01', NULL, '2026-11-01T10:00:00Z',
+                NULL, 0, '[{"name":"Токио","lat":35.7,"lon":139.7,"radius_km":15.0,"days":2}]', 'car')""",
+            """INSERT INTO trip VALUES ('edited', 'Париж', NULL, '2027-06-01', '2027-06-01', NULL, '2026-11-02T10:00:00Z',
+                NULL, 1, NULL, NULL)""",
+            """INSERT INTO trip_item(id, trip_id, custom_title, day_index, position, updated_at)
+                VALUES ('item', 'sent', 'Обед', 0, 0, '2026-11-01T11:00:00Z')""",
+            "INSERT INTO kv VALUES ('sync_cursor', '42')",
+        )
+        for (sql in rows) driver.execute(null, sql, 0)
+        AppDatabase.Schema.migrate(driver, 2, AppDatabase.Schema.version)
+        val store = LocalStore(driver)
+
+        val trips = store.observeTrips().first()
+        assertEquals(listOf("edited", "sent"), trips.map { it.trip.id })
+        assertEquals(listOf(null, null), trips.map { it.trip.archived })
+        val sent = trips.last()
+        assertEquals("Токио" to TravelProfile.Car, sent.trip.destinations?.single()?.name to sent.trip.travelProfile)
+        assertEquals(1, sent.itemsCount)
+        assertEquals(listOf("edited"), store.dirtyTrips(10).map { it.id })
+        assertEquals("42", store.value("sync_cursor"))
+        assertEquals("1", store.value("refetch_trips"))
+
+        store.upsert(sent.trip.copy(archived = true), dirty = true)
+        assertEquals(true, store.trip("sent")?.archived)
     }
 
     @Test

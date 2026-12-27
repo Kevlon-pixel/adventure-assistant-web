@@ -12,11 +12,13 @@ import com.tripplanner.data.MAX_TRIP_DAYS
 import com.tripplanner.data.MAX_TRIP_TITLE_LENGTH
 import com.tripplanner.data.PlannedTripItem
 import com.tripplanner.data.TripRepository
+import com.tripplanner.data.isTemporary
 import com.tripplanner.data.limitInput
 import com.tripplanner.data.normalizeLongitude
 import com.tripplanner.data.symbolCount
 import com.tripplanner.data.takeSymbols
 import com.tripplanner.model.Category
+import com.tripplanner.model.Country
 import com.tripplanner.model.Destination
 import com.tripplanner.model.GeoPoint
 import com.tripplanner.model.Hotel
@@ -31,6 +33,7 @@ import com.tripplanner.model.TripPlanRequest
 import com.tripplanner.model.TripStart
 import com.tripplanner.res.Res
 import com.tripplanner.res.area_error_request
+import com.tripplanner.res.country_unavailable
 import com.tripplanner.res.plan_error_busy
 import com.tripplanner.ui.base.Load
 import com.tripplanner.ui.base.Page
@@ -60,8 +63,29 @@ import kotlinx.datetime.plus
  */
 enum class WizardStep { Where, When, Start, Fill, Interests, Travel, Plan, Name }
 
+/** Чем занят шаг «Куда?»: сначала выбирают страну, потом город на карте. */
+enum class WhereStage { Country, Map }
+
+/**
+ * Куда перевести карту.
+ *
+ * @property zoom масштаб; null — не дальше, чем нужно, чтобы разглядеть город
+ */
+data class MapFocus(val point: GeoPoint, val zoom: Double? = null)
+
 /** Чем занят шаг «Откуда начинаем?»: выбором способа, поиском отеля или точкой на карте. */
 enum class StartMode { Options, Hotel, Point }
+
+/** Что откроет главная кнопка шага: об этом говорит её подпись, это же делает [TripWizardViewModel.next]. */
+sealed interface NextScreen {
+    /** Дни по городам: второй экран шага «Когда?». */
+    data object CityDays : NextScreen
+
+    /** Тот же вопрос о следующем городе. */
+    data class CityStart(val city: Destination) : NextScreen
+    data class Step(val step: WizardStep) : NextScreen
+    data object Save : NextScreen
+}
 
 /** Кто наполняет поездку: приложение подбирает места или пользователь добавляет их сам. */
 enum class TripFill { Auto, Manual }
@@ -103,19 +127,25 @@ data class CityStay(val city: Destination, val start: LocalDate, val days: Int) 
 }
 
 /**
+ * @property countries страны для выбора
+ * @property country в какой стране ищут город; null — по всему миру
+ * @property countryQuery что ищут в списке стран
  * @property results найденное по [query]; null — ответа ещё не было
  * @property pick город или точка, предложенные к добавлению
  * @property focus куда перевести карту; экран сообщает, что перевёл
  * @property requestFailed последний запрос не удался: шаг «Куда?» можно пропустить
  * @property mapFailed карта не загрузилась: города остаётся искать по названию
  * @property mapAttempt которая по счёту попытка загрузить карту
+ * @property today сегодняшний день: раньше него поездка не начинается
  * @property end null, пока выбран только первый день: такая поездка — на один день
  * @property pickingDates на шаге «Когда?» открыт календарь, а не распределение дней
  * @property datesConfirmed даты уже подтверждали: к распределению можно вернуться
  * @property ownDays дни, расставленные вручную, по [Destination.key]
  * @property areas загрузка мест городов, по [Destination.key]
  * @property startCity о каком по счёту городе спрашивает шаг «Откуда начинаем?»
- * @property starts откуда начинается день в городе, по [Destination.key]; нет записи — от центра
+ * @property starts откуда начинается день в городе, по [Destination.key]
+ * @property undecided города, для которых ответили «Пока не знаю»: день начнётся с первого места
+ * @property viewedHotel отель, открытый на карте поверх вопроса или списка отелей
  * @property startPoint куда смотрит метка на карте
  * @property addresses адреса точек, о которых сервер уже ответил
  * @property fill null — ещё не выбрано
@@ -124,6 +154,8 @@ data class CityStay(val city: Destination, val start: LocalDate, val days: Int) 
  * @property suggestion последний план от сервера вместе с запросом; действителен ли он, решает [plan]
  * @property removed места плана, которые пользователь убрал: ключи [stopKey]
  * @property removedFrom запрос того плана, из которого места убраны: к другому плану это не относится
+ * @property durations изменённое время посещения в минутах, по [stopKey]
+ * @property durationsFrom запрос плана, к которому [durations] относится
  * @property included важные места, добавленные в план, по [Destination.key]
  * @property change последнее добавление или отмена такого места, если оно идёт или не удалось
  * @property waiting пользователь решил дождаться загрузки мест
@@ -135,15 +167,20 @@ data class CityStay(val city: Destination, val start: LocalDate, val days: Int) 
  */
 data class TripWizardState(
     val step: WizardStep = WizardStep.Where,
+    val whereStage: WhereStage = WhereStage.Country,
+    val countries: Load<List<Country>> = Load(),
+    val country: Country? = null,
+    val countryQuery: String = "",
     val cities: List<Destination> = emptyList(),
     val query: String = "",
     val results: List<Destination>? = null,
     val searchError: UiText? = null,
     val pick: CityPick? = null,
-    val focus: GeoPoint? = null,
+    val focus: MapFocus? = null,
     val requestFailed: Boolean = false,
     val mapFailed: Boolean = false,
     val mapAttempt: Int = 0,
+    val today: LocalDate? = null,
     val start: LocalDate? = null,
     val end: LocalDate? = null,
     val pickingDates: Boolean = true,
@@ -153,8 +190,10 @@ data class TripWizardState(
     val startCity: Int = 0,
     val startMode: StartMode = StartMode.Options,
     val starts: Map<String, TripStart> = emptyMap(),
+    val undecided: Set<String> = emptySet(),
     val hotelQuery: String = "",
     val hotels: PagedList<Hotel> = PagedList(),
+    val viewedHotel: Hotel? = null,
     val startPoint: GeoPoint? = null,
     val startPointName: String = "",
     val addresses: Map<GeoPoint, PointAddress> = emptyMap(),
@@ -168,6 +207,8 @@ data class TripWizardState(
     val planError: UiText? = null,
     val removed: Set<String> = emptySet(),
     val removedFrom: TripPlanRequest? = null,
+    val durations: Map<String, Int> = emptyMap(),
+    val durationsFrom: TripPlanRequest? = null,
     val included: Map<String, List<IncludedPlace>> = emptyMap(),
     val change: PlaceChange? = null,
     val waiting: Boolean = false,
@@ -193,6 +234,24 @@ data class TripWizardState(
             }
         }
 
+    /** null — ещё не решено: после «Как заполнить поездку?» путь зависит от ответа. */
+    val nextScreen: NextScreen?
+        get() = when {
+            step == WizardStep.When && showsCalendar && cities.size > 1 -> NextScreen.CityDays
+            step == WizardStep.Start && startCity < cities.lastIndex -> NextScreen.CityStart(cities[startCity + 1])
+            step == WizardStep.Fill && fill == null -> null
+            else -> steps.getOrNull(steps.indexOf(step) + 1)?.let(NextScreen::Step) ?: NextScreen.Save
+        }
+
+    /** Страны, в одном из названий которых есть [countryQuery]; первыми — те, что с него начинаются. */
+    val foundCountries: List<Country>
+        get() {
+            val text = countryQuery.trim().comparable()
+            fun Country.names() = (aliases + name).map { it.comparable() }
+            return countries.value.orEmpty().filter { country -> country.names().any { text in it } }
+                .sortedByDescending { country -> country.names().any { it.startsWith(text) } }
+        }
+
     val searching: Boolean get() = query.isNotBlank() && results == null && searchError == null
 
     /** Без сети город не выбрать, поэтому шаг не должен держать пользователя. */
@@ -206,7 +265,10 @@ data class TripWizardState(
 
     /** Дней меньше, чем городов: на каждый нужен хотя бы один. */
     val tooFewDays: Boolean get() = length.let { it != null && it < cities.size }
-    val datesFit: Boolean get() = length != null && !tooLong && !tooFewDays
+
+    /** Первый день уже прошёл: такая дата остаётся в черновике, к которому вернулись позже. */
+    val startsInPast: Boolean get() = start != null && today != null && start < today
+    val datesFit: Boolean get() = length != null && !startsInPast && !tooLong && !tooFewDays
 
     /** Распределять дни нужно, только когда городов несколько. */
     val showsCalendar: Boolean get() = pickingDates || cities.size <= 1
@@ -233,7 +295,8 @@ data class TripWizardState(
         get() = when (step) {
             WizardStep.Where -> cities.isNotEmpty()
             WizardStep.When -> datesFit
-            WizardStep.Start, WizardStep.Interests, WizardStep.Travel -> true
+            WizardStep.Start -> asked.let { it != null && (it.key in starts || it.key in undecided) }
+            WizardStep.Interests, WizardStep.Travel -> true
             WizardStep.Fill -> fill == TripFill.Manual || (fill == TripFill.Auto && autoFillProblem == null)
             WizardStep.Plan -> plannedDays.any { it.stops.isNotEmpty() }
             WizardStep.Name -> !saving && title.isNotBlank() && title.symbolCount() <= MAX_TRIP_TITLE_LENGTH
@@ -250,6 +313,9 @@ data class TripWizardState(
     /** Город, о котором спрашивает шаг «Откуда начинаем?». */
     val asked: Destination? get() = cities.getOrNull(startCity)
 
+    /** Точка старта в городе, о котором спрашивает шаг, если это отель. */
+    val chosenHotel: TripStart? get() = asked?.let { starts[it.key] }?.takeIf { it.kind == TripWizardViewModel.HOTEL }
+
     /** Адрес точки под меткой; null — ещё не получен или его нет. */
     val startPointAddress: PointAddress? get() = startPoint?.let { addresses[it.normalized()] }?.takeIf { it.address != null }
 
@@ -258,9 +324,8 @@ data class TripWizardState(
 
     /** Чем подписать адрес, которым названо начало дня в городе; null — адреса там нет. */
     fun addressSource(city: Destination): String? {
-        val start = starts[city.key]
-        if (start?.name != null) return null
-        return addresses[start?.point ?: city.point]?.takeIf { it.address != null }?.attribution
+        val start = starts[city.key]?.takeIf { it.name == null } ?: return null
+        return addresses[start.point]?.takeIf { it.address != null }?.attribution
     }
 
     /** Почему нельзя подобрать места; null — можно. */
@@ -308,8 +373,14 @@ data class TripWizardState(
     /** Убранное из нынешнего плана. */
     internal val removedNow: Set<String> get() = if (removedFrom == suggestion?.request) removed else emptySet()
 
-    /** Дни подобранного плана без мест, которые убрал пользователь. */
-    val plannedDays: List<PlannedDay> get() = plan?.days.orEmpty().map { it.without(removedNow) }
+    /** Изменённое время посещения в нынешнем плане. */
+    internal val durationsNow: Map<String, Int> get() = if (durationsFrom == suggestion?.request) durations else emptyMap()
+
+    /** Дни подобранного плана с правками пользователя: без убранных мест и с его временем посещения. */
+    val plannedDays: List<PlannedDay>
+        get() = plan?.days.orEmpty().map { day ->
+            day.edited(removedNow, durationsNow, fromStart = cities.getOrNull(day.destinationIndex)?.key in starts)
+        }
 
     /** Важные места города, которых в плане нет. Добавленные перечислены отдельно — в [included]. */
     fun highlights(cityIndex: Int): List<Place> {
@@ -354,31 +425,56 @@ data class TripWizardState(
     /** Способ передвижения для поездки; null — о нём не спрашивали и его не выбирали. */
     internal val tripProfile: TravelProfile? get() = profile.takeIf { profileChosen || fill == TripFill.Auto }
 
-    /** Название поездки: введённое, а пока его нет — города и даты. */
-    val title: String get() = ownTitle ?: suggestedTitle(cities.map { it.name }, start, lastDay)
+    /** Название поездки: введённое, а пока его нет — по городам. */
+    val title: String get() = ownTitle ?: suggestedTitle(cities.map { it.name })
 }
 
 /**
- * «Светлогорск, 7–8 января», «Рим и Осло, 1–5 мая», «Рим, Осло и ещё 3 города, 1–9 мая».
- * Без городов предложить нечего.
+ * «Москва», «Токио и Киото», «Токио, Киото и Хиросима», «Рим, Осло и ещё 2 города».
+ * Дат в нём нет: они и так стоят рядом с названием. Без городов предложить нечего.
  */
-internal fun suggestedTitle(cities: List<String>, start: LocalDate?, end: LocalDate?): String {
-    if (cities.isEmpty()) return ""
+internal fun suggestedTitle(cities: List<String>): String {
     val names = when (cities.size) {
-        1, 2 -> cities.joinToString(" и ")
+        0, 1, 2 -> cities.joinToString(" и ")
+        3 -> "${cities[0]}, ${cities[1]} и ${cities[2]}"
         else -> "${cities[0]}, ${cities[1]} и ещё ${citiesCount(cities.size - 2)}"
     }
-    val dates = if (start != null) ", ${formatDayRange(start, end ?: start)}" else ""
-    // Длинные названия городов не вытесняют даты.
-    return names.takeSymbols(MAX_TRIP_TITLE_LENGTH - dates.length) + dates
+    return names.takeSymbols(MAX_TRIP_TITLE_LENGTH)
 }
 
-/** Точка, адрес которой нужен на шаге «Откуда начинаем?»: под меткой, выбранная или центр города. */
+/** Чтобы сравнивать названия без оглядки на регистр и букву «ё». */
+private fun String.comparable() = lowercase().replace('ё', 'е')
+
+/**
+ * Где искать город после нажатия на [city]: в его стране, а если она не указана — по всему миру.
+ * О точке, которой нет в справочнике, страна неизвестна, и выбор не меняется.
+ */
+private fun TripWizardState.countryAfter(city: Destination?): Country? = when {
+    country == null || city?.id == null || city.countryCode == country.code -> country
+    city.countryCode == null -> null
+    else -> countries.value?.find { it.code == city.countryCode }
+        ?: city.country?.let { Country(city.countryCode, it, city.lat, city.lon) }
+}
+
+/** Состояние в день [today]. С датой в прошлом мастер возвращается к календарю, где бы он ни был. */
+private fun TripWizardState.onDay(today: LocalDate): TripWizardState {
+    val state = copy(today = today)
+    if (!state.startsInPast || step < WizardStep.When || saving || createdTripId != null) return state
+    return state.copy(step = WizardStep.When, pickingDates = true, waiting = false, withoutPlan = false)
+}
+
+/** Состояние с новым планом. Время посещения меняли в другом плане — оно сбрасывается. */
+private fun TripWizardState.withPlan(suggestion: PlanSuggestion) = copy(
+    suggestion = suggestion,
+    durations = if (durationsFrom == suggestion.request) durations else emptyMap(),
+)
+
+/** Точка, адрес которой нужен на шаге «Откуда начинаем?»: под меткой или уже выбранная. */
 private fun TripWizardState.addressedPoint(): GeoPoint? {
     val city = asked?.takeIf { step == WizardStep.Start } ?: return null
     return when (startMode) {
         StartMode.Point -> startPoint?.normalized()
-        StartMode.Options -> starts[city.key]?.takeIf { it.kind == TripWizardViewModel.POINT }?.point ?: city.point
+        StartMode.Options -> starts[city.key]?.takeIf { it.kind == TripWizardViewModel.POINT }?.point
         StartMode.Hotel -> null
     }
 }
@@ -397,7 +493,7 @@ internal const val MAX_TRIP_CITIES = 20
 internal const val MAX_INCLUDED_PLACES = 20
 
 /** Дней, на которые сервер подбирает план: на всю поездку, а не на город. */
-internal const val MAX_PLAN_DAYS = 14
+internal const val MAX_PLAN_DAYS = 30
 
 /** Делит дни поровну; остаток достаётся первым городам по порядку. */
 internal fun splitDays(days: Int, cities: Int): List<Int> =
@@ -431,6 +527,7 @@ internal fun shiftDay(days: List<Int>, index: Int, more: Boolean): List<Int>? {
  * теряет, а копия в [saved] переживает и выгрузку приложения системой.
  *
  * @param interests интересы, отмеченные заранее: вошедшего — из профиля, гостя — с устройства
+ * @param currentDate сегодняшний день
  */
 class TripWizardViewModel(
     private val destinations: DestinationRepository,
@@ -439,13 +536,16 @@ class TripWizardViewModel(
     private val trips: TripRepository,
     interests: List<String>,
     private val saved: SavedStateHandle = SavedStateHandle(),
+    private val currentDate: () -> LocalDate = ::today,
 ) : StateViewModel<TripWizardState>(
-    saved.get<String>(SAVED_KEY)?.let(WizardSnapshot::decode)?.state ?: TripWizardState(interests = interests.toSet()),
+    (saved.get<String>(SAVED_KEY)?.let(WizardSnapshot::decode)?.state ?: TripWizardState(interests = interests.toSet()))
+        .onDay(currentDate()),
 ) {
     /** Где стоит карта: к ней возвращаются с других шагов и после поворота экрана. */
     var camera: MapCamera = saved.get<String>(SAVED_KEY)?.let(WizardSnapshot::decode)?.camera ?: START_CAMERA
         private set
 
+    private var loadingCountries: Job? = null
     private var searching: Job? = null
     private var resolving: Job? = null
     private var planning: Job? = null
@@ -479,7 +579,9 @@ class TripWizardViewModel(
     )
 
     init {
-        if (current.step != WizardStep.Where) {
+        if (current.step == WizardStep.Where) {
+            loadCountries()
+        } else {
             watcher.watch(current.cities)
             if (current.step >= WizardStep.Fill) loadCategories()
         }
@@ -497,32 +599,31 @@ class TripWizardViewModel(
     }
 
     /** Мастер ушёл с экрана или вернулся: в фоне сервер не опрашивается. */
-    fun setVisible(visible: Boolean) = watcher.setVisible(visible)
+    fun setVisible(visible: Boolean) {
+        // Пока мастер был скрыт, мог наступить другой день.
+        if (visible) update { it.onDay(currentDate()) }
+        watcher.setVisible(visible)
+    }
 
     // --- Шаги ---
 
     fun next() {
+        update { it.onDay(currentDate()) }
         if (!current.canGoOn) return
+        val screen = current.nextScreen
         // Дни по городам расставляются после того, как даты подтверждены.
-        if (current.step == WizardStep.When && current.showsCalendar) {
-            update { it.copy(datesConfirmed = true, pickingDates = false) }
-            if (current.cities.size > 1) return
+        if (current.step == WizardStep.When) update { it.copy(datesConfirmed = true, pickingDates = false) }
+        when (screen) {
+            NextScreen.CityDays, null -> Unit
+            is NextScreen.CityStart -> update { it.copy(startCity = it.startCity + 1) }
+            is NextScreen.Step -> open(screen.step)
+            NextScreen.Save -> saveTrip()
         }
-        if (current.step == WizardStep.Start && current.startCity < current.cities.lastIndex) {
-            update { it.copy(startCity = it.startCity + 1) }
-            return
-        }
-        goOn()
     }
 
     /** Шаг «Куда?» без города — когда нет связи с сервером. */
     fun skipCities() {
-        if (current.step == WizardStep.Where && current.canSkipCities) goOn()
-    }
-
-    private fun goOn() {
-        val following = current.steps.let { it.getOrNull(it.indexOf(current.step) + 1) }
-        if (following == null) saveTrip() else open(following)
+        if (current.step == WizardStep.Where && current.canSkipCities) open(WizardStep.When)
     }
 
     /** Открывает шаг, до которого дошли вперёд. */
@@ -539,6 +640,7 @@ class TripWizardViewModel(
                 pickingDates = !it.datesConfirmed || !it.datesFit,
                 startCity = 0,
                 startMode = StartMode.Options,
+                viewedHotel = null,
                 planError = null,
                 waiting = false,
                 withoutPlan = false,
@@ -553,12 +655,14 @@ class TripWizardViewModel(
         val state = current
         when {
             state.step == WizardStep.Where -> when {
+                state.whereStage == WhereStage.Country -> if (state.countryQuery.isNotEmpty()) searchCountry("") else exit()
                 state.query.isNotEmpty() -> clearSearch()
                 state.pick != null -> dismissPick()
-                else -> exit()
+                else -> openCountries()
             }
             state.step == WizardStep.When && state.cities.size > 1 && state.pickingDates &&
                 state.datesConfirmed && state.canGoOn -> update { it.copy(pickingDates = false) }
+            state.step == WizardStep.Start && state.viewedHotel != null -> closeHotel()
             state.step == WizardStep.Start && state.startMode != StartMode.Options ->
                 update { it.copy(startMode = StartMode.Options) }
             state.step == WizardStep.Start && state.startCity > 0 ->
@@ -576,6 +680,7 @@ class TripWizardViewModel(
                         saveError = null,
                     )
                 }
+                if (previous == WizardStep.Where) loadCountries()
                 requestPlan()
             }
         }
@@ -588,6 +693,46 @@ class TripWizardViewModel(
     fun leave() = update { it.copy(confirmingExit = false, closed = true) }
 
     // --- Куда ---
+
+    /** Загружает список стран, если его ещё нет. Без него города ищутся по всему миру. */
+    fun loadCountries() {
+        if (current.countries.value != null || loadingCountries?.isActive == true) return
+        update { it.copy(countries = it.countries.retry()) }
+        loadingCountries = launch(onError = { e ->
+            // Сервер прежней версии о странах не знает; его ответ пользователю ничего не объяснит.
+            val reason = if (e is ApiException && !e.isTemporary()) uiText(Res.string.country_unavailable) else e.toUiText()
+            update { it.copy(countries = it.countries.failed(reason)) }
+        }) {
+            val loaded = destinations.countries().sortedBy { it.name.comparable() }
+            update { it.copy(countries = it.countries.ready(loaded)) }
+        }
+    }
+
+    fun searchCountry(query: String) =
+        update { it.copy(countryQuery = limitInput(it.countryQuery, query, MAX_DESTINATION_NAME_LENGTH)) }
+
+    /** Возвращает с карты к списку стран. Добавленные города остаются. */
+    fun openCountries() {
+        clearSearch()
+        dismissPick()
+        update { it.copy(whereStage = WhereStage.Country) }
+        loadCountries()
+    }
+
+    /** Открывает карту на стране [country]; null — весь мир. */
+    fun chooseCountry(country: Country?) {
+        clearSearch()
+        dismissPick()
+        camera = if (country != null) MapCamera(country.point, COUNTRY_ZOOM) else START_CAMERA
+        update { it.copy(country = country, countryQuery = "", whereStage = WhereStage.Map, focus = null) }
+    }
+
+    /** «Отменить выбор» на карте: снова весь мир. Добавленные города остаются. */
+    fun resetCountry() {
+        chooseCountry(null)
+        // Карта уже открыта, и сама к новому началу не вернётся.
+        update { it.copy(focus = MapFocus(START_CAMERA.center, START_CAMERA.zoom)) }
+    }
 
     fun search(query: String) {
         val text = limitInput(current.query, query, MAX_DESTINATION_NAME_LENGTH)
@@ -608,7 +753,7 @@ class TripWizardViewModel(
             update { it.copy(results = null, searchError = e.toUiText(), requestFailed = true) }
         }) {
             if (debounce) delay(SEARCH_DEBOUNCE_MS)
-            val found = destinations.search(text)
+            val found = destinations.search(text, current.country?.code)
             update { it.copy(results = found, requestFailed = false) }
         }
     }
@@ -622,7 +767,7 @@ class TripWizardViewModel(
     fun pick(city: Destination) {
         resolving?.cancel()
         clearSearch()
-        update { it.copy(pick = CityPick.Found(city), focus = city.point) }
+        update { it.copy(pick = CityPick.Found(city), focus = MapFocus(city.point)) }
     }
 
     /**
@@ -646,7 +791,8 @@ class TripWizardViewModel(
                     } else {
                         CityPick.Unnamed(point)
                     },
-                    focus = city?.point,
+                    country = it.countryAfter(city),
+                    focus = city?.let { MapFocus(it.point) },
                     requestFailed = false,
                 )
             }
@@ -737,10 +883,10 @@ class TripWizardViewModel(
         (city?.let(::listOf) ?: failed).forEach(watcher::restart)
     }
 
-    /** День начинается от центра города: своей точки старта нет. */
-    fun startFromCenter() = update { state ->
+    /** «Пока не знаю»: точки старта нет, день начинается с первого места. */
+    fun startUndecided() = update { state ->
         val city = state.asked ?: return@update state
-        state.copy(starts = state.starts - city.key)
+        state.copy(starts = state.starts - city.key, undecided = state.undecided + city.key)
     }
 
     fun pickHotel() {
@@ -757,12 +903,23 @@ class TripWizardViewModel(
 
     fun moreHotels() = hotelPages.loadMore()
 
+    /** Показывает отель на карте; список под ней остаётся как был. */
+    fun viewHotel(hotel: Hotel) = update { it.copy(viewedHotel = hotel) }
+
+    /** Показывает на карте уже выбранный отель: известно о нём только то, что хранит точка старта. */
+    fun viewChosenHotel() {
+        val chosen = current.chosenHotel ?: return
+        viewHotel(Hotel(id = chosen.hotelId.orEmpty(), name = chosen.name.orEmpty(), kind = "", lat = chosen.lat, lon = chosen.lon))
+    }
+
+    fun closeHotel() = update { it.copy(viewedHotel = null) }
+
     fun startFrom(hotel: Hotel) = setStart(TripStart(HOTEL, hotel.name, hotel.lat, hotel.lon, hotel.id))
 
-    /** Открывает карту: над прежней точкой, а если её не было или [fromCenter] — над центром города. */
-    fun pickPoint(fromCenter: Boolean = false) = update { state ->
+    /** Открывает карту: над прежней точкой, а если её не было — над центром города. */
+    fun pickPoint() = update { state ->
         val city = state.asked ?: return@update state
-        val before = state.starts[city.key]?.takeIf { it.kind == POINT && !fromCenter }
+        val before = state.starts[city.key]?.takeIf { it.kind == POINT }
         state.copy(
             startMode = StartMode.Point,
             startPoint = before?.point ?: city.point,
@@ -812,7 +969,12 @@ class TripWizardViewModel(
 
     private fun setStart(start: TripStart) = update { state ->
         val city = state.asked ?: return@update state
-        state.copy(starts = state.starts + (city.key to start), startMode = StartMode.Options)
+        state.copy(
+            starts = state.starts + (city.key to start),
+            undecided = state.undecided - city.key,
+            startMode = StartMode.Options,
+            viewedHotel = null,
+        )
     }
 
     // --- Чем наполнить ---
@@ -856,7 +1018,7 @@ class TripWizardViewModel(
         planning = launch(onError = ::planFailed) {
             val plan = areas.plan(request)
             reloadedPlaces = false
-            update { it.copy(suggestion = PlanSuggestion(request, plan)) }
+            update { it.withPlan(PlanSuggestion(request, plan)) }
         }
     }
 
@@ -921,10 +1083,9 @@ class TripWizardViewModel(
                 val before = it.removedNow.associateBy(::stopPlace)
                 val gone = if (adding) before - placeId else before + (placeId to stopKey(0, placeId))
                 val days = plan.days.flatMap { day -> day.stops.map { stop -> stop.place.id to stopKey(day.dayIndex, stop.place.id) } }.toMap()
-                it.copy(
+                // С ещё одним местом свободного времени не прибавилось, а без убранного могло прибавиться.
+                it.withPlan(PlanSuggestion(request, plan, if (adding) it.suggestion?.refused.orEmpty() else emptySet())).copy(
                     included = included,
-                    // С ещё одним местом свободного времени не прибавилось, а без убранного могло прибавиться.
-                    suggestion = PlanSuggestion(request, plan, if (adding) it.suggestion?.refused.orEmpty() else emptySet()),
                     removed = gone.map { (id, key) -> days[id] ?: key }.toSet(),
                     removedFrom = request,
                     change = null,
@@ -944,6 +1105,14 @@ class TripWizardViewModel(
         // Место добавляли сами: вместе с ним отменяется и добавление.
         if (current.included.values.any { places -> places.any { it.id == placeId } }) return exclude(placeId)
         update { it.copy(removed = it.removedNow + stopKey(dayIndex, placeId), removedFrom = it.suggestion?.request) }
+    }
+
+    /** Меняет время посещения; следующие места этого дня сдвигаются. */
+    fun setDuration(dayIndex: Int, placeId: String, minutes: Int) = update {
+        it.copy(
+            durations = it.durationsNow + (stopKey(dayIndex, placeId) to minutes),
+            durationsFrom = it.suggestion?.request,
+        )
     }
 
     // --- Сохранение ---
@@ -980,6 +1149,9 @@ class TripWizardViewModel(
 
         /** Нейтральное начало: вся Европа с соседями, без привязки к городу каталога. */
         private val START_CAMERA = MapCamera(GeoPoint(48.0, 22.0), 3.0)
+
+        /** Размеров страны сервер не сообщает: на этом масштабе видна небольшая целиком и крупные города большой. */
+        private const val COUNTRY_ZOOM = 4.0
 
         internal const val SAVED_KEY = "wizard"
         private const val HOTELS_PAGE = 50

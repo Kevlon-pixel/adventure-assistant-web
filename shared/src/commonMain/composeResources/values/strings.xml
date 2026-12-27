@@ -194,15 +194,14 @@
     <string name="trip_edit">Изменить</string>
     <string name="trip_delete">Удалить поездку</string>
     <string name="trip_delete_title">Удалить поездку?</string>
-    <string name="trip_delete_text">План, заметки и расписание будут удалены на всех устройствах.</string>
 
     <!-- План дня -->
-    <string name="plan_tab_route">Дорога за день: %1$s, %2$s</string>
+    <string name="plan_tab_route">Дорога за день %3$s: %1$s, %2$s</string>
     <string name="plan_tab_read_failed">Не удалось прочитать план</string>
     <string name="plan_tab_reopen">Вернитесь назад и откройте поездку снова</string>
     <string name="plan_tab_empty">На этот день ничего не запланировано</string>
     <string name="plan_tab_empty_hint">Добавьте место кнопкой ниже</string>
-    <string name="plan_tab_travel">%1$s в пути</string>
+    <string name="plan_tab_travel">%1$s %2$s</string>
     <string name="plan_tab_add">Добавить место</string>
     <string name="plan_tab_move_title">Перенести на день</string>
     <string name="item_actions">Действия</string>
@@ -212,15 +211,15 @@
     <string name="time_reset">Сбросить</string>
 
     <!-- Карта дня и карта без сети -->
-    <string name="route_summary">%1$s · %2$s</string>
-    <string name="route_summary_approximate">%1$s · %2$s · по прямой</string>
+    <string name="route_summary">%1$s · %2$s %3$s</string>
+    <string name="route_summary_approximate">%1$s · %2$s %3$s · по прямой</string>
     <string name="offline_download">Скачать карту</string>
-    <string name="offline_downloading">Загрузка карты · %1$d %</string>
+    <string name="offline_downloading">Загрузка карты, %1$d %</string>
     <string name="offline_cancel">Отменить</string>
-    <string name="offline_resume">Продолжить загрузку · %1$d %</string>
-    <string name="offline_saved">Карта сохранена · %1$s</string>
+    <string name="offline_resume">Продолжить загрузку, %1$d %</string>
+    <string name="offline_saved">Карта сохранена, %1$s</string>
     <string name="offline_update">Обновить</string>
-    <string name="offline_failed">Карта не скачалась · повторить</string>
+    <string name="offline_failed">Карта не скачалась, повторить</string>
     <string name="offline_cancel_title">Отменить загрузку карты?</string>
     <string name="offline_remove_title">Удалить сохранённую карту?</string>
     <string name="offline_remove_text">Без сети карта этой поездки будет видна только на уже просмотренных участках.</string>
@@ -312,7 +311,6 @@
     <string name="trip_start_point">Точка старта</string>
     <string name="trip_start_hotel">Отель — точка старта</string>
     <string name="trip_start_marker">С</string>
-    <string name="plan_tab_return">%1$s до точки старта</string>
     <string name="route_source_fix">Исправить карту</string>
 
     <!-- Мастер новой поездки -->
@@ -328,7 +326,6 @@
     <string name="where_search">Найти город</string>
     <string name="where_hint">Нажмите на город на карте или найдите его по названию. Городов может быть несколько.</string>
     <string name="where_map_failed">Карта не загрузилась. Найдите город по названию.</string>
-    <string name="where_more">Можно добавить ещё города</string>
     <string name="where_nearest">Ближайший город</string>
     <string name="where_nearest_to">Ближайший город к «%1$s»</string>
     <string name="where_nothing">Ничего не нашлось</string>
@@ -378,7 +375,7 @@
     <!-- Мастер: откуда -->
     <string name="start_title">Откуда начинаем?</string>
     <string name="start_hotel">Отель</string>
-    <string name="start_hotel_loading">Загружаем список отелей. Можно пока выбрать другое</string>
+    <string name="start_hotel_loading">Отели загружаются. Для нового города это занимает несколько минут, выбор станет доступен сам</string>
     <string name="start_hotel_count">Выбрать из списка, отелей: %1$d</string>
     <string name="start_hotel_none">Отелей не нашлось. Укажите точку на карте</string>
     <string name="start_hotel_failed">Не удалось загрузить список отелей</string>
@@ -390,9 +387,6 @@
     <string name="start_point_name">Подпись, если нужна</string>
     <string name="start_point_choose">Выбрать эту точку</string>
     <string name="start_point_map_failed">Карта не загрузилась, точку на ней не видно</string>
-    <string name="start_center">Центр города</string>
-    <string name="start_center_hint">Условная точка в центре, если ещё не решили, где остановитесь</string>
-    <string name="start_center_map">Сдвинуть на карте</string>
     <string name="hotels_search">Название отеля</string>
     <string name="hotels_slow">Отели загружаются слишком долго</string>
     <string name="hotels_failed">Не удалось загрузить отели</string>
@@ -444,14 +438,11 @@
     <string name="plan_nothing_hint">Вернитесь и измените интересы, темп или способ передвижения либо сохраните пустую поездку</string>
     <string name="plan_uncovered">Не попало в план: %1$s</string>
     <string name="plan_day_title">День %1$d · %2$s</string>
-    <string name="plan_day_summary">Дорога %1$s · весь день %2$s</string>
+    <string name="plan_day_summary">Дорога %1$s %2$s · весь день %3$s</string>
     <string name="plan_day_empty">На этот день мест нет</string>
     <string name="plan_try_car">Возможно, до мест слишком далеко идти пешком. Вернитесь на шаг назад и выберите «На такси или машине»</string>
-    <string name="plan_start_center">Выходим из центра города</string>
-    <string name="plan_start_center_address">Выходим из центра города: %1$s</string>
     <string name="plan_start_from">Выходим: %1$s</string>
-    <string name="plan_back">Возвращаемся обратно</string>
-    <string name="plan_leg">%1$s · %2$s в пути</string>
+    <string name="plan_leg">%1$s · %2$s %3$s</string>
     <string name="plan_approximate">Расстояния и время в пути примерные: посчитаны без учёта дорог</string>
     <string name="plan_error_busy">Сервер сейчас занят. Попробуйте через несколько секунд</string>
     <string name="plan_remove">Убрать «%1$s»</string>
@@ -471,7 +462,7 @@
     <string name="name_empty_hint">Места можно будет добавить после сохранения</string>
 
     <!-- Приближённый и непостроенный маршрут, непринятые правки, подписи полей -->
-    <string name="plan_tab_route_approximate">Дорога за день: %1$s, %2$s · по прямой</string>
+    <string name="plan_tab_route_approximate">Дорога за день %3$s: %1$s, %2$s · по прямой</string>
     <string name="route_failed">Маршрут не построен. %1$s</string>
     <string name="error_edits_rejected_in">Сервер не принял часть правок в поездках: %1$s. Они остались на этом устройстве. Проверьте длину названий и заметок и даты поездок. Если место убрали из каталога, удалите его из поездки</string>
     <string name="notes_text">Текст заметки</string>

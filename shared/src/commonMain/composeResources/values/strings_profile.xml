@@ -1,0 +1,9 @@
+<resources>
+    <!-- Профиль, вход и управление каталогом. -->
+    <string name="place_edit_visit_auto">Если не указано, время рассчитывается автоматически</string>
+    <string name="place_edit_popularity_title">Известность</string>
+    <string name="place_edit_popularity_value">%1$d %</string>
+    <string name="place_edit_popularity_less">Уменьшить известность</string>
+    <string name="place_edit_popularity_more">Увеличить известность</string>
+    <string name="category_details">%1$s, посещение %2$s</string>
+</resources>

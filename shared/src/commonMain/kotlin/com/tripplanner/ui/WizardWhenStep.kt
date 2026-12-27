@@ -7,50 +7,49 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material3.DatePickerDefaults
-import androidx.compose.material3.DateRangePicker
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.rememberDateRangePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.tripplanner.data.MAX_TRIP_DAYS
 import com.tripplanner.res.Res
 import com.tripplanner.res.trip_edit_too_long
+import com.tripplanner.res.when_change
 import com.tripplanner.res.when_dates
-import com.tripplanner.res.when_dates_change
 import com.tripplanner.res.when_dates_hint
 import com.tripplanner.res.when_days_title
 import com.tripplanner.res.when_fewer_days
 import com.tripplanner.res.when_last_day_hint
 import com.tripplanner.res.when_more_days
+import com.tripplanner.res.when_past
 import com.tripplanner.res.when_title
 import com.tripplanner.res.when_too_few
+import com.tripplanner.ui.kit.CityColors
+import com.tripplanner.ui.kit.FieldError
+import com.tripplanner.ui.kit.NumberDisc
+import com.tripplanner.ui.kit.PinnedBar
+import com.tripplanner.ui.kit.RangeCalendar
+import com.tripplanner.ui.kit.RouteIcons
+import com.tripplanner.ui.kit.RouteRow
+import com.tripplanner.ui.kit.RouteStepper
+import com.tripplanner.ui.kit.RouteText
+import com.tripplanner.ui.kit.RouteTitle
+import com.tripplanner.ui.kit.ScreenPadding
+import com.tripplanner.ui.kit.bottomLine
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.daysUntil
 import org.jetbrains.compose.resources.stringResource
 
@@ -76,7 +75,7 @@ internal fun WhenStep(state: TripWizardState, model: TripWizardViewModel) {
                                 DatesProblem(state)
                             }
                         }
-                        WizardNextButton(state, model::next, Modifier.padding(16.dp))
+                        PinnedBar { WizardNextButton(state, model::next) }
                     }
                     content(Modifier.weight(1f).fillMaxHeight())
                 }
@@ -86,7 +85,7 @@ internal fun WhenStep(state: TripWizardState, model: TripWizardViewModel) {
                     if (state.showsCalendar) DatesSummary(state)
                     content(Modifier.weight(1f).fillMaxWidth())
                     if (state.showsCalendar) DatesProblem(state)
-                    WizardNextButton(state, model::next, Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+                    PinnedBar { WizardNextButton(state, model::next) }
                 }
             }
         }
@@ -102,12 +101,12 @@ private fun DatesSummary(state: TripWizardState) {
     val start = state.start
     val end = state.end
     Column(
-        Modifier.fillMaxWidth().padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite },
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        Modifier.fillMaxWidth().padding(horizontal = ScreenPadding, vertical = 8.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
     ) {
-        Text(
+        RouteTitle(
             if (start == null) stringResource(Res.string.when_dates) else formatDateRange(start, end ?: start),
-            style = MaterialTheme.typography.titleLarge,
+            style = RouteText.t3,
         )
         Hint(
             when {
@@ -124,42 +123,39 @@ private fun DatesSummary(state: TripWizardState) {
 private fun DatesProblem(state: TripWizardState) {
     val length = state.length
     val text = when {
+        state.startsInPast -> stringResource(Res.string.when_past)
         state.end == null || length == null -> return
         state.tooLong -> stringResource(Res.string.trip_edit_too_long, MAX_TRIP_DAYS)
         state.tooFewDays ->
             stringResource(Res.string.when_too_few, citiesCount(state.cities.size), daysCount(length))
         else -> return
     }
-    Text(
+    FieldError(
         text,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.error,
-        modifier = Modifier.padding(horizontal = 16.dp).padding(top = 12.dp)
-            .semantics { liveRegion = LiveRegionMode.Polite },
+        Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
     )
 }
 
+/** Поездка не начинается раньше сегодняшнего дня. */
+internal fun TripWizardState.canPick(date: LocalDate): Boolean = today != null && date >= today
+
+/** До этого месяца можно пролистать календарь. */
+private val LAST_MONTH = LocalDate(2100, 12, 1)
+
 @Composable
 private fun Calendar(state: TripWizardState, model: TripWizardViewModel, modifier: Modifier) {
-    val picker = rememberDateRangePickerState(
-        initialSelectedStartDateMillis = state.start?.toPickerMillis(),
-        initialSelectedEndDateMillis = state.end?.toPickerMillis(),
-        initialDisplayedMonthMillis = (state.start ?: remember { today() }).toPickerMillis(),
+    val today = state.today ?: return
+    // Прошедшие даты в календаре не отмечены: первое же нажатие начинает выбор заново.
+    val start = state.start?.takeUnless { state.startsInPast }
+    RangeCalendar(
+        start = start,
+        end = if (start != null) state.end else null,
+        onChange = model::setDates,
+        canPick = state::canPick,
+        firstMonth = today,
+        lastMonth = LAST_MONTH,
+        modifier = modifier,
     )
-    LaunchedEffect(picker) {
-        snapshotFlow { picker.selectedStartDateMillis to picker.selectedEndDateMillis }.collect { (start, end) ->
-            model.setDates(start?.let(::pickerMillisToDate), end?.let(::pickerMillisToDate))
-        }
-    }
-    ContentCard(modifier.padding(horizontal = 16.dp)) {
-        DateRangePicker(
-            state = picker,
-            title = null,
-            headline = null,
-            showModeToggle = false,
-            colors = DatePickerDefaults.colors(containerColor = Color.Transparent),
-        )
-    }
 }
 
 /** Сколько дней провести в каждом городе: сумма всегда равна длине поездки. */
@@ -167,85 +163,79 @@ private fun Calendar(state: TripWizardState, model: TripWizardViewModel, modifie
 private fun CityDays(state: TripWizardState, model: TripWizardViewModel, modifier: Modifier) {
     val stays = state.stays
     val days = stays.map { it.days }
-    Column(
-        modifier.verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    val colors = state.cityPalette
+    Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
         if (state.start != null) {
-            ContentCard(Modifier.fillMaxWidth()) {
-                SettingsRow(
-                    icon = Icons.Default.DateRange,
-                    title = formatDateRange(state.start, state.end ?: state.start),
-                    subtitle = stringResource(Res.string.when_dates_change, daysCount(days.sum())),
-                    onClick = model::editDates,
-                )
-            }
+            RouteRow(
+                formatDateRange(state.start, state.end ?: state.start),
+                onClick = model::editDates,
+                subtitle = stringResource(Res.string.when_change, daysCount(days.sum())),
+                icon = RouteIcons.Calendar,
+                tile = true,
+                arrow = true,
+            )
         }
-        Text(
+        RouteTitle(
             stringResource(Res.string.when_days_title),
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(top = 8.dp),
+            Modifier.padding(start = ScreenPadding, end = ScreenPadding, top = 16.dp, bottom = 4.dp).semantics { heading() },
+            RouteText.t3,
         )
         stays.forEachIndexed { index, stay ->
-            StayCard(
+            StayRow(
                 number = index + 1,
                 stay = stay,
-                canAdd = shiftDay(days, index, more = true) != null,
-                canRemove = shiftDay(days, index, more = false) != null,
-                onChange = { more -> model.changeDays(index, more) },
+                colors = colors[index],
+                onLess = shiftDay(days, index, more = false)?.let { { model.changeDays(index, more = false) } },
+                onMore = shiftDay(days, index, more = true)?.let { { model.changeDays(index, more = true) } },
             )
         }
     }
 }
 
+/** @param onLess и [onMore] — null, когда убавить или прибавить нельзя */
 @Composable
-private fun StayCard(number: Int, stay: CityStay, canAdd: Boolean, canRemove: Boolean, onChange: (more: Boolean) -> Unit) {
+private fun StayRow(number: Int, stay: CityStay, colors: CityColors, onLess: (() -> Unit)?, onMore: (() -> Unit)?) {
     val name = stay.city.name
 
     @Composable
-    fun city(modifier: Modifier) {
-        Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            CityNumber(number)
-            Column {
-                Text(name, style = MaterialTheme.typography.titleMedium)
-                Hint(formatDayRange(stay.start, stay.end))
-            }
-        }
-    }
+    fun city(modifier: Modifier) = CityHeading(name, formatDayRange(stay.start, stay.end), number, colors, modifier)
 
     @Composable
     fun counter() {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            DayButton(MinusIcon, stringResource(Res.string.when_fewer_days, name), canRemove) { onChange(false) }
-            Text(
-                daysCount(stay.days),
-                style = MaterialTheme.typography.titleMedium,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.widthIn(min = 76.dp).padding(horizontal = 6.dp).semantics { liveRegion = LiveRegionMode.Polite },
-            )
-            DayButton(Icons.Default.Add, stringResource(Res.string.when_more_days, name), canAdd) { onChange(true) }
-        }
+        RouteStepper(
+            daysCount(stay.days),
+            stringResource(Res.string.when_fewer_days, name),
+            stringResource(Res.string.when_more_days, name),
+            onLess = onLess,
+            onMore = onMore,
+            compact = true,
+        )
     }
 
-    ContentCard(Modifier.fillMaxWidth()) {
-        // С крупным шрифтом название города и счётчик дней в одну строку не помещаются.
-        if (LocalDensity.current.fontScale > LARGE_FONT_SCALE) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                city(Modifier.fillMaxWidth())
-                counter()
-            }
-        } else {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                city(Modifier.weight(1f).padding(end = 8.dp))
-                counter()
-            }
+    val row = Modifier.fillMaxWidth().bottomLine(ScreenPadding).heightIn(min = 60.dp)
+        .padding(horizontal = ScreenPadding, vertical = 8.dp)
+    // С крупным шрифтом название города и счётчик дней рядом не помещаются.
+    if (LocalDensity.current.fontScale >= LARGE_FONT_SCALE) {
+        Column(row, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            city(Modifier.fillMaxWidth())
+            counter()
+        }
+    } else {
+        Row(row, verticalAlignment = Alignment.CenterVertically) {
+            city(Modifier.weight(1f).padding(end = 8.dp))
+            counter()
         }
     }
 }
 
+/** Город с номером его цвета и строкой о нём. [number] — null, если город один. */
 @Composable
-private fun DayButton(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
-    FilledTonalIconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp)) {
-        Icon(icon, contentDescription = label)
+internal fun CityHeading(name: String, hint: String, number: Int?, colors: CityColors, modifier: Modifier = Modifier) {
+    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        number?.let { NumberDisc(it, colors) }
+        Column(Modifier.weight(1f)) {
+            RouteTitle(name, Modifier.semantics { heading() }, RouteText.t3)
+            Hint(hint)
+        }
     }
 }
