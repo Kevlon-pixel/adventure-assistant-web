@@ -15,7 +15,7 @@
 | [data-layer.md](data-layer.md) | Локальная база, синхронизация, офлайн, клиент сервера |
 | [server-api.md](server-api.md) | Что приложение ждёт от сервера |
 | [ui.md](ui.md) | Экраны, карта и её виды, открытие во внешних картах, скелетоны и сообщения о проблемах |
-| [build-and-run.md](build-and-run.md) | Сборка и запуск на телефоне, в эмуляторе, под iOS |
+| [build-and-run.md](build-and-run.md) | Сборка и запуск на телефоне, в эмуляторе, под iOS; автоматическая сборка и выпуск APK |
 | [testing.md](testing.md) | Тесты и ручная проверка |
 | [technical-notes.md](technical-notes.md) | Технические особенности и неочевидные места |
 | [conventions.md](conventions.md) | Соглашения: README, язык, коммиты, интерфейс, код |

@@ -188,6 +188,7 @@ sequenceDiagram
 ├── androidApp/           точка входа Android
 ├── iosApp/               проект Xcode
 ├── gradle/               версии библиотек и обёртка Gradle
+├── .github/              автоматическая проверка, сборка и выпуск APK
 ├── scripts/              создание значка приложения
 ├── docs/                 документация
 └── Makefile              частые команды
