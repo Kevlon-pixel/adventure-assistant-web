@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android до 7.1.1 не знает корень Let's Encrypt, которым подписан сертификат сервера, поэтому
+     он лежит в приложении. Файл — https://letsencrypt.org/certs/isrgrootx1.pem, SHA-256:
+     96BCEC06264976F37460779ACF28C5A7CFE8A3C0AAE11A8FFCEE05C0BDDF08C6.
+     Отладочная сборка заменяет этот файл своим: src/debug/res/xml. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/isrg_root_x1" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

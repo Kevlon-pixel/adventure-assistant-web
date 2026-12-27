@@ -7,6 +7,8 @@ plugins {
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.kotlinxSerialization)
     alias(libs.plugins.sqldelight)
+    // Без него проверка androidApp не видит кода этого модуля. Версия — та же, что у остального AGP.
+    id("com.android.lint")
 }
 
 kotlin {
@@ -105,19 +107,24 @@ kotlin {
 }
 
 // Список серверов-окружений зашивается в сборку. Источник — переменная окружения
-// PLANNER_ENVIRONMENTS (в пайплайнах её наполняет секрет репозитория), а без неё — файл
-// environments.txt в корне проекта, которого нет в git. Формат: «Название=адрес» построчно.
+// PLANNER_ENVIRONMENTS, а без неё — файл environments.txt в корне проекта, которого нет в git.
+// В пайплайне список пуст: APK там публичный. Формат: «Название=адрес» построчно.
 val environmentsSource = providers.environmentVariable("PLANNER_ENVIRONMENTS")
     .orElse(providers.fileContents(rootProject.layout.projectDirectory.file("environments.txt")).asText)
     .orElse("")
 
+// Адрес сервера по умолчанию: -PplannerServerUrl=…, а без него — адрес разработки своей платформы.
+val serverUrlSource = providers.gradleProperty("plannerServerUrl").orElse("").map { it.trim().trimEnd('/') }
+
 val generateEnvironments by tasks.registering {
     val raw = environmentsSource
+    val serverUrl = serverUrlSource
     val output = layout.buildDirectory.dir("generated/environments/kotlin")
     inputs.property("environments", raw)
+    inputs.property("serverUrl", serverUrl)
     outputs.dir(output)
     doLast {
-        val literal = raw.get()
+        fun literal(text: String) = text
             .replace("\\", "\\\\")
             .replace("\"", "\\\"")
             .replace("$", "\\$")
@@ -128,7 +135,8 @@ val generateEnvironments by tasks.registering {
         file.writeText(
             "package com.tripplanner.data\n\n" +
                 "// Файл создаётся при сборке задачей generateEnvironments, править его незачем.\n" +
-                "internal const val BUILD_ENVIRONMENTS: String = \"$literal\"\n",
+                "internal const val BUILD_ENVIRONMENTS: String = \"${literal(raw.get())}\"\n" +
+                "internal const val BUILD_SERVER_URL: String = \"${literal(serverUrl.get())}\"\n",
         )
     }
 }
