@@ -8,7 +8,7 @@
 | Kotlin | 2.4.21 | Язык приложения |
 | Kotlin Multiplatform | 2.4.21 | Общий код для Android и iOS |
 | Compose Multiplatform | 1.12.2 | Интерфейс |
-| Material 3 | 1.12.0-alpha03 | Компоненты интерфейса |
+| Material 3 | 1.12.0-alpha03 | Основа компонентов `ui/kit`: каркас экрана, шторка, обновление жестом |
 | Navigation Compose | 2.10.0 | Навигация между экранами |
 | Lifecycle (ViewModel) | 2.11.0 | Состояние экранов |
 | Ktor Client | 3.6.0 | Запросы к серверу (OkHttp на Android, Darwin на iOS) |
@@ -17,7 +17,9 @@
 | kotlinx-datetime | 0.8.0 | Даты |
 | SQLDelight | 2.4.1 | Локальная база SQLite с типобезопасными запросами и проверкой миграций |
 | Multiplatform Settings | 1.3.0 | Хранение сессии и настроек устройства |
-| Compose Resources | в составе Compose Multiplatform | Тексты интерфейса |
+| Compose Resources | в составе Compose Multiplatform | Тексты интерфейса, шрифт, флаги |
+| Overpass | три начертания | Шрифт интерфейса, лицензия SIL OFL 1.1 |
+| flag-icons | 7.10.0 | Флаги стран картинками, лицензия MIT |
 | MapLibre Compose | 0.20.0 | Карта |
 | FileKit | 0.17.1 | Выбор фото из галереи, съёмка камерой, сжатие изображений, файлы приложения |
 | Coil | 3.6.3 | Загрузка изображений |
