@@ -1,0 +1,19 @@
+name: Подготовка сборки
+description: Ставит JDK и Gradle с кэшем
+
+inputs:
+  save-cache:
+    description: Сохранять кэш Gradle для следующих запусков (только из main)
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    # Версия JDK совпадает с gradle/gradle-daemon-jvm.properties, иначе Gradle скачает ещё одну.
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: '25'
+    - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+      with:
+        cache-read-only: ${{ inputs.save-cache != 'true' || github.ref != 'refs/heads/main' }}

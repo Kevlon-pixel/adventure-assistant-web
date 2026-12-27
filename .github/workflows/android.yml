@@ -1,0 +1,167 @@
+name: Android
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+# Запуски одной ветки идут по очереди и не отменяются: у каждого push в main есть свой APK.
+concurrency:
+  group: android-${{ github.ref }}
+  queue: max
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: 1. Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Сверить тег с версией приложения
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' androidApp/build.gradle.kts)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Тег $GITHUB_REF_NAME не совпадает с versionName $version в androidApp/build.gradle.kts"
+            exit 1
+          fi
+      - uses: ./.github/actions/setup
+      - name: Заглушка конфигурации Firebase
+        run: .github/scripts/google-services.sh stub
+      - name: Android Lint
+        run: ./gradlew :androidApp:lintDebug
+      - name: Отчёт
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lint-report
+          path: androidApp/build/reports/lint-results-*
+          retention-days: 7
+          overwrite: true
+
+  test:
+    name: 2. Тесты
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - name: Модульные тесты и миграции базы
+        run: ./gradlew :shared:testAndroidHostTest
+      - name: Отчёт
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-report
+          path: |
+            shared/build/reports/tests
+            shared/build/test-results
+          retention-days: 7
+          overwrite: true
+
+  build:
+    name: 3. Сборка
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Всё недостающее называется сразу и до долгой сборки.
+      - name: Проверить настройки релиза
+        if: github.event_name == 'push'
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          PLANNER_SERVER_URL: ${{ vars.PLANNER_SERVER_URL }}
+        run: |
+          failed=0
+          for name in GOOGLE_SERVICES_JSON ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD \
+            ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Не задан секрет репозитория $name, подписанный APK собрать нельзя"
+              failed=1
+            fi
+          done
+          if [[ "$PLANNER_SERVER_URL" != https://* ]]; then
+            echo "::error::Переменная репозитория PLANNER_SERVER_URL должна содержать адрес сервера https://…"
+            failed=1
+          fi
+          exit "$failed"
+
+      # Кэш main доступен чужим pull request, а результаты задач здесь содержат значения секретов.
+      - uses: ./.github/actions/setup
+        with:
+          save-cache: 'false'
+
+      # Системные библиотеки Apple нужны только при сборке приложения в Xcode; общий код
+      # компилируется и на Linux.
+      - name: Компиляция общего кода для iOS
+        run: ./gradlew :shared:compileKotlinIosSimulatorArm64
+
+      # Pull request проверяется отладочной сборкой: секретов он не получает.
+      - name: Отладочная сборка
+        if: github.event_name != 'push'
+        run: |
+          .github/scripts/google-services.sh stub
+          ./gradlew :androidApp:assembleDebug
+
+      - name: Подписанный релизный APK
+        if: github.event_name == 'push'
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          PLANNER_SERVER_URL: ${{ vars.PLANNER_SERVER_URL }}
+        run: .github/scripts/build-release.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push'
+        with:
+          name: apk
+          path: build/release/*.apk
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
+  release:
+    name: 4. Релиз
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Тот же файл, что собран и подписан на предыдущем этапе.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apk
+          path: apk
+      - name: Опубликовать APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/publish-release.sh apk/*.apk
