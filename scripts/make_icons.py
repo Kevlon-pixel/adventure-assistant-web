@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Значок приложения: метка на карте и пунктир маршрута к ней.
+"""Значок приложения «Поворот»: линия поездки между двумя станциями на фоне двух городов.
 
-Рисунок описан здесь один раз, из него получаются векторные слои значка Android
-и картинки для старых версий Android и для iOS. После правки рисунка:
+Рисунок описан здесь один раз, из него получаются векторные слои значка Android,
+значок уведомления и картинки для старых версий Android и для iOS. После правки рисунка:
 
     uv run --with pillow scripts/make_icons.py
 
@@ -14,55 +14,53 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-# Цвета — из темы приложения (ui/App.kt): основной, его светлый оттенок и цвет маршрута.
-GREEN = "#0B7A5C"
-MINT = "#D5F2E7"
+# Цвета линий — из темы приложения (LineColors в ui/kit/RouteTheme.kt).
+RED = "#CF2E1F"
+PURPLE = "#6A3FB5"
 WHITE = "#FFFFFF"
-ORANGE = "#D9622B"
 
 # Холст адаптивного значка Android — 108 единиц; гарантированно видна середина
 # диаметром 66. Рисунок целиком лежит в ней.
 CANVAS = 108.0
 
-PIN_CENTER = (61.0, 43.0)
-PIN_RADIUS = 13.0
-PIN_TIP = (61.0, 73.0)
-PIN_HOLE = 5.2
+# Линия идёт тремя горизонталями: вправо, назад и снова вправо, между ними — полукруги.
+START = (37.0, 36.0)
+END = (71.0, 72.0)
+TURN_RIGHT = 64.0  # где кончаются верхняя и средняя горизонтали и начинается правый поворот
+TURN_LEFT = 44.0
+TURN_RADIUS = 9.0
+MIDDLE = CANVAS / 2  # средняя горизонталь; здесь же граница двух цветов фона
+LINE_WIDTH = 7.5
+STATION_RADIUS = 8.0
 
-ROUTE = ((34.0, 61.0), (32.0, 80.0), (51.0, 87.0), PIN_TIP)  # кривая Безье: начало, две опоры, конец
-ROUTE_START = 4.2
-ROUTE_DOT = 1.9
-ROUTE_STEP = 6.4
-
-
-def bezier(t: float) -> tuple[float, float]:
-    (x0, y0), (x1, y1), (x2, y2), (x3, y3) = ROUTE
-    u = 1 - t
-    return (
-        u**3 * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t**3 * x3,
-        u**3 * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t**3 * y3,
-    )
+# Значок уведомления — тот же рисунок на холсте 24 единицы, увеличенный почти до его краёв.
+NOTIFICATION_CANVAS = 24.0
+NOTIFICATION_SCALE = 0.4222
 
 
-def route_dots() -> list[tuple[float, float]]:
-    """Точки пунктира через равные расстояния вдоль кривой, без крайних: там стоят
-    начало маршрута и остриё метки."""
-    samples = [bezier(i / 2000) for i in range(2001)]
-    dots, travelled, next_at = [], 0.0, ROUTE_START + ROUTE_STEP * 0.75
-    for a, b in zip(samples, samples[1:]):
-        travelled += math.dist(a, b)
-        if travelled >= next_at:
-            dots.append(b)
-            next_at += ROUTE_STEP
-    return [d for d in dots if math.dist(d, PIN_TIP) > ROUTE_STEP * 0.7]
+def line_outline() -> list[tuple[float, float]]:
+    """Контур линии: точки её левого края от начала к концу и правого — обратно.
+    Концы не скруглены: их закрывают станции."""
+    half = LINE_WIDTH / 2
+    outer, inner = TURN_RADIUS + half, TURN_RADIUS - half
 
+    def turn(cx: float, cy: float, r: float, side: int) -> list[tuple[float, float]]:
+        """Полукруг сверху вниз: side = 1 — выгнут вправо, -1 — влево."""
+        angles = [math.pi * i / 180 for i in range(181)]
+        return [(cx + side * r * math.sin(a), cy - r * math.cos(a)) for a in angles]
 
-def pin_tangents() -> tuple[tuple[float, float], tuple[float, float]]:
-    """Где прямые от острия касаются круга метки: правая и левая точки."""
-    (cx, cy), r = PIN_CENTER, PIN_RADIUS
-    theta = math.acos(r / math.dist(PIN_CENTER, PIN_TIP))
-    dx, dy = r * math.sin(theta), r * math.cos(theta)
-    return (cx + dx, cy + dy), (cx - dx, cy + dy)
+    upper = (TURN_RIGHT, MIDDLE - TURN_RADIUS)
+    lower = (TURN_LEFT, MIDDLE + TURN_RADIUS)
+    left_edge = turn(*upper, outer, 1) + turn(*lower, inner, -1)
+    right_edge = turn(*upper, inner, 1) + turn(*lower, outer, -1)
+    return [
+        (START[0], START[1] - half),
+        *left_edge,
+        (END[0], END[1] - half),
+        (END[0], END[1] + half),
+        *reversed(right_edge),
+        (START[0], START[1] + half),
+    ]
 
 
 # --- Векторные слои Android ---
@@ -77,65 +75,74 @@ def circle_path(center: tuple[float, float], r: float) -> str:
     return f"M{n(cx - r)},{n(cy)}a{n(r)},{n(r)} 0,1 0,{n(2 * r)} 0a{n(r)},{n(r)} 0,1 0,{n(-2 * r)} 0z"
 
 
-def pin_path() -> str:
-    right, left = pin_tangents()
-    r = n(PIN_RADIUS)
+def line_path() -> str:
+    r = n(TURN_RADIUS)
     return (
-        f"M{n(PIN_TIP[0])},{n(PIN_TIP[1])}L{n(right[0])},{n(right[1])}"
-        f"A{r},{r} 0,1 0,{n(left[0])},{n(left[1])}z"
+        f"M{n(START[0])},{n(START[1])}H{n(TURN_RIGHT)}"
+        f"A{r},{r} 0,0 1,{n(TURN_RIGHT)} {n(MIDDLE)}H{n(TURN_LEFT)}"
+        f"A{r},{r} 0,0 0,{n(TURN_LEFT)} {n(END[1])}H{n(END[0])}"
     )
 
 
-def vector(comment: str, paths: list[str]) -> str:
+def vector(comment: str, paths: list[str], canvas: float = CANVAS) -> str:
     body = "\n".join(paths)
     return f"""<?xml version="1.0" encoding="utf-8"?>
 <!-- {comment} Файл создан scripts/make_icons.py — правится там. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
+    android:width="{n(canvas)}dp"
+    android:height="{n(canvas)}dp"
+    android:viewportWidth="{n(canvas)}"
+    android:viewportHeight="{n(canvas)}">
 {body}
 </vector>
 """
 
 
-def path(data: str, color: str, extra: str = "") -> str:
-    return f'    <path\n        android:fillColor="{color}"{extra}\n        android:pathData="{data}" />'
+def path(data: str, color: str) -> str:
+    return f'    <path\n        android:fillColor="{color}"\n        android:pathData="{data}" />'
 
 
-# Обводка тем же цветом со скруглёнными стыками смягчает остриё метки.
-ROUNDED = '\n        android:strokeColor="{0}"\n        android:strokeWidth="2"\n        android:strokeLineJoin="round"'
+def sign_paths() -> list[str]:
+    """Рисунок белым: линия и две станции."""
+    line = (
+        f'    <path\n        android:strokeColor="{WHITE}"\n        android:strokeWidth="{n(LINE_WIDTH)}"'
+        f'\n        android:pathData="{line_path()}" />'
+    )
+    return [line, path(circle_path(START, STATION_RADIUS) + circle_path(END, STATION_RADIUS), WHITE)]
 
 
 def foreground_xml() -> str:
-    route = "".join(circle_path(dot, ROUTE_DOT) for dot in route_dots())
-    return vector(
-        "Передний слой значка приложения: метка и пунктир маршрута.",
-        [
-            path(route + circle_path(ROUTE[0], ROUTE_START), MINT),
-            path(pin_path(), WHITE, ROUNDED.format(WHITE)),
-            path(circle_path(PIN_CENTER, PIN_HOLE), ORANGE),
-        ],
-    )
+    return vector("Передний слой значка приложения: линия поездки и две станции.", sign_paths())
 
 
 def monochrome_xml() -> str:
-    """Одноцветный слой для тематических значков: система красит его сама, поэтому
-    середина метки — отверстие, а не цветной круг."""
-    route = "".join(circle_path(dot, ROUTE_DOT) for dot in route_dots())
-    pin = pin_path() + circle_path(PIN_CENTER, PIN_HOLE)
+    """Одноцветный слой для тематических значков: система красит его сама."""
+    return vector("Одноцветный слой значка приложения.", sign_paths())
+
+
+def background_xml() -> str:
+    # Фиолетовый лежит поверх сплошного красного, а не встык: на стыке не бывает просвета.
     return vector(
-        "Одноцветный слой значка приложения.",
+        "Фон значка приложения.",
         [
-            path(route + circle_path(ROUTE[0], ROUTE_START), WHITE),
-            path(pin, WHITE, '\n        android:fillType="evenOdd"'),
+            path("M0,0h108v108h-108z", RED),
+            path(f"M0,{n(MIDDLE)}h108v{n(CANVAS - MIDDLE)}h-108z", PURPLE),
         ],
     )
 
 
-def background_xml() -> str:
-    return vector("Фон значка приложения.", [path("M0,0h108v108h-108z", GREEN)])
+def notification_xml() -> str:
+    shift = n(NOTIFICATION_CANVAS / 2 - MIDDLE * NOTIFICATION_SCALE)
+    group = (
+        f'    <group\n        android:scaleX="{NOTIFICATION_SCALE}"\n        android:scaleY="{NOTIFICATION_SCALE}"'
+        f'\n        android:translateX="{shift}"\n        android:translateY="{shift}">'
+    )
+    paths = [p.replace("\n", "\n    ").replace("    <path", "        <path", 1) for p in sign_paths()]
+    return vector(
+        "Значок уведомления. Система рисует его одним цветом, поэтому важен только контур.",
+        [group, *paths, "    </group>"],
+        NOTIFICATION_CANVAS,
+    )
 
 
 ADAPTIVE_XML = """<?xml version="1.0" encoding="utf-8"?>
@@ -151,33 +158,25 @@ ADAPTIVE_XML = """<?xml version="1.0" encoding="utf-8"?>
 SUPERSAMPLE = 4
 
 
-def render(size: int, visible: float) -> Image.Image:
-    """Рисунок на зелёном фоне. [visible] — сторона видимой середины холста в его единицах:
-    чем меньше, тем крупнее рисунок."""
+def render(size: int) -> Image.Image:
+    """Значок без маски: видимая середина холста."""
     side = size * SUPERSAMPLE
-    scale = side / visible
-    offset = (CANVAS - visible) / 2
+    scale = side / VISIBLE
+    offset = (CANVAS - VISIBLE) / 2
 
     def p(point: tuple[float, float]) -> tuple[float, float]:
         return ((point[0] - offset) * scale, (point[1] - offset) * scale)
 
-    def disc(center: tuple[float, float], r: float, color: str) -> None:
-        x, y = p(center)
-        draw.ellipse((x - r * scale, y - r * scale, x + r * scale, y + r * scale), fill=color)
-
-    image = Image.new("RGB", (side, side), GREEN)
+    image = Image.new("RGB", (side, side), RED)
     draw = ImageDraw.Draw(image)
-    for dot in route_dots():
-        disc(dot, ROUTE_DOT, MINT)
-    disc(ROUTE[0], ROUTE_START, MINT)
-    right, left = pin_tangents()
-    disc(PIN_CENTER, PIN_RADIUS + 1, WHITE)
-    draw.polygon([p(PIN_TIP), p(right), p(left)], fill=WHITE)
-    # То же смягчение острия, что обводка в векторном слое.
-    draw.line([p(right), p(PIN_TIP), p(left)], fill=WHITE, width=round(2 * scale), joint="curve")
-    disc(PIN_TIP, 1, WHITE)
-    disc(PIN_CENTER, PIN_HOLE, ORANGE)
-    return image.resize((size, size), Image.LANCZOS)
+    draw.rectangle((0, p((0, MIDDLE))[1], side, side), fill=PURPLE)
+    draw.polygon([p(point) for point in line_outline()], fill=WHITE)
+    for center in (START, END):
+        x, y = p(center)
+        r = STATION_RADIUS * scale
+        draw.ellipse((x - r, y - r, x + r, y + r), fill=WHITE)
+    # Простое усреднение: LANCZOS даёт каймы вдоль границы красного и фиолетового.
+    return image.resize((size, size), Image.BOX)
 
 
 def masked(image: Image.Image, radius_share: float) -> Image.Image:
@@ -193,9 +192,7 @@ def masked(image: Image.Image, radius_share: float) -> Image.Image:
 # Плотности экрана Android и сторона значка в пикселях.
 DENSITIES = {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}
 # Видимая середина холста: адаптивный значок показывает 72 единицы из 108.
-LEGACY_VISIBLE = 72.0
-# На iOS значок квадратный и без маски, рисунку оставлено чуть больше воздуха.
-IOS_VISIBLE = 80.0
+VISIBLE = 72.0
 
 
 def main() -> None:
@@ -203,15 +200,16 @@ def main() -> None:
     (res / "drawable/ic_launcher_background.xml").write_text(background_xml())
     (res / "drawable/ic_launcher_foreground.xml").write_text(foreground_xml())
     (res / "drawable/ic_launcher_monochrome.xml").write_text(monochrome_xml())
+    (res / "drawable/ic_notification.xml").write_text(notification_xml())
     for name in ("ic_launcher", "ic_launcher_round"):
         (res / f"mipmap-anydpi-v26/{name}.xml").write_text(ADAPTIVE_XML)
     # Картинки — для Android 7, где адаптивных значков ещё нет.
     for density, size in DENSITIES.items():
-        image = render(size, LEGACY_VISIBLE)
+        image = render(size)
         masked(image, 0.22).save(res / f"mipmap-{density}/ic_launcher.png")
         masked(image, 0.5).save(res / f"mipmap-{density}/ic_launcher_round.png")
     # iOS требует значок без прозрачности.
-    render(1024, IOS_VISIBLE).save("iosApp/iosApp/Assets.xcassets/AppIcon.appiconset/app-icon-1024.png")
+    render(1024).save("iosApp/iosApp/Assets.xcassets/AppIcon.appiconset/app-icon-1024.png")
 
 
 if __name__ == "__main__":
