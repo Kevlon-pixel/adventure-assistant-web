@@ -247,6 +247,7 @@
     <string name="map_style_light">Светлая</string>
     <string name="map_style_dark">Тёмная</string>
     <string name="map_open_in">Открыть в картах</string>
+    <string name="map_open_failed">Не удалось открыть карты. Проверьте, есть ли на устройстве браузер</string>
     <string name="external_map_yandex">Яндекс Карты</string>
     <string name="external_map_2gis">2ГИС</string>
     <string name="external_map_google">Google Карты</string>
@@ -287,6 +288,8 @@
     <string name="place_details">Сведения</string>
     <string name="place_on_map">На карте</string>
     <string name="place_open_in_hint">Яндекс Карты, 2ГИС или Google Карты</string>
+    <string name="place_reviews">Отзывы</string>
+    <string name="place_reviews_hint">Откроется поиск по названию во внешних картах. Иногда вместо самого места там бывает список похожих.</string>
     <string name="action_read_more">Читать дальше</string>
     <string name="action_collapse">Свернуть</string>
     <string name="action_reset">Сбросить</string>

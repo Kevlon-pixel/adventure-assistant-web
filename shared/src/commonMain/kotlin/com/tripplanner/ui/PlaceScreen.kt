@@ -73,6 +73,7 @@ import com.tripplanner.res.action_collapse
 import com.tripplanner.res.action_read_more
 import com.tripplanner.res.catalog_add_to_trip
 import com.tripplanner.res.day_number
+import com.tripplanner.res.map_open_failed
 import com.tripplanner.res.map_open_in
 import com.tripplanner.res.place_add_to_day
 import com.tripplanner.res.place_added
@@ -83,6 +84,7 @@ import com.tripplanner.res.place_hours
 import com.tripplanner.res.place_on_map
 import com.tripplanner.res.place_open_in_hint
 import com.tripplanner.res.place_phone
+import com.tripplanner.res.place_reviews
 import com.tripplanner.res.place_slow
 import com.tripplanner.res.place_website
 import com.tripplanner.res.place_which_day
@@ -94,6 +96,7 @@ import com.tripplanner.ui.base.UiText
 import com.tripplanner.ui.base.ready
 import com.tripplanner.ui.base.toUiText
 import com.tripplanner.ui.base.uiText
+import com.tripplanner.ui.kit.ButtonKind
 import com.tripplanner.ui.kit.CityColors
 import com.tripplanner.ui.kit.CityDays
 import com.tripplanner.ui.kit.IconButtonKind
@@ -175,6 +178,8 @@ class PlaceViewModel(
         }
     }
 
+    fun mapsNotOpened() = update { it.copy(message = uiText(Res.string.map_open_failed)) }
+
     /** Экран снова виден: пока его не было, часть поездок могла закончиться. */
     fun setToday(today: LocalDate) = update { it.copy(today = today) }
 
@@ -204,6 +209,7 @@ fun PlaceScreen(
     val place = state.place.value
     var choosingTrip by remember { mutableStateOf(false) }
     var choosingMap by rememberSaveable { mutableStateOf(false) }
+    var choosingReviews by rememberSaveable { mutableStateOf(false) }
 
     Scaffold(
         bottomBar = {
@@ -226,12 +232,22 @@ fun PlaceScreen(
         if (place == null) {
             PlaceLoading(state, model::load, onBack, Modifier.padding(padding))
         } else {
-            PlaceContent(place, state, onBack, onOpenMaps = { choosingMap = true }, Modifier.padding(padding))
+            PlaceContent(
+                place = place,
+                state = state,
+                onBack = onBack,
+                onOpenMaps = { choosingMap = true },
+                onOpenReviews = { choosingReviews = true },
+                modifier = Modifier.padding(padding),
+            )
         }
     }
 
     if (choosingMap && place != null) {
         ExternalMapsDialog(GeoPoint(place.lat, place.lon), onDismiss = { choosingMap = false })
+    }
+    if (choosingReviews && place != null) {
+        ReviewsSheet(place, onDismiss = { choosingReviews = false }, onFailed = model::mapsNotOpened)
     }
     if (choosingTrip) {
         TripDaySheet(
@@ -270,6 +286,7 @@ private fun PlaceContent(
     state: PlaceState,
     onBack: () -> Unit,
     onOpenMaps: () -> Unit,
+    onOpenReviews: () -> Unit,
     modifier: Modifier,
 ) {
     val colors = cityColors(place.cityName(remember(state.trips) { state.trips.flatMap { it.cities() } }))
@@ -309,6 +326,16 @@ private fun PlaceContent(
                 }
             }
             place.description?.let { Description(it) }
+            // Отзывы ищутся по названию: без него искать нечего.
+            if (place.name.isNotBlank()) {
+                RouteButton(
+                    stringResource(Res.string.place_reviews),
+                    onOpenReviews,
+                    Modifier.padding(start = ScreenPadding, top = 12.dp, end = ScreenPadding).fillMaxWidth(),
+                    kind = ButtonKind.Second,
+                    icon = RouteIcons.Link,
+                )
+            }
 
             val facts = placeFacts(place)
             if (facts.isNotEmpty()) {

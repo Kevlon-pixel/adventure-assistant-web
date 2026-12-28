@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,7 +23,9 @@ import androidx.compose.ui.unit.dp
 import com.tripplanner.data.MapStyle
 import com.tripplanner.map.ExternalMap
 import com.tripplanner.map.pointUrl
+import com.tripplanner.map.searchUrl
 import com.tripplanner.model.GeoPoint
+import com.tripplanner.model.Place
 import com.tripplanner.res.Res
 import com.tripplanner.res.action_cancel
 import com.tripplanner.res.action_delete
@@ -34,6 +37,8 @@ import com.tripplanner.res.map_style_bright
 import com.tripplanner.res.map_style_dark
 import com.tripplanner.res.map_style_light
 import com.tripplanner.res.map_style_standard
+import com.tripplanner.res.place_reviews
+import com.tripplanner.res.place_reviews_hint
 import com.tripplanner.ui.kit.DialogAction
 import com.tripplanner.ui.kit.RouteChip
 import com.tripplanner.ui.kit.RouteDialog
@@ -41,6 +46,7 @@ import com.tripplanner.ui.kit.RouteRow
 import com.tripplanner.ui.kit.RouteShapes
 import com.tripplanner.ui.kit.RouteSheet
 import com.tripplanner.ui.kit.RouteTextButton
+import com.tripplanner.ui.kit.ScreenPadding
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -112,18 +118,40 @@ private val PREVIEW_HEIGHT = 200.dp
  */
 @Composable
 internal fun ExternalMapsDialog(point: GeoPoint, onDismiss: () -> Unit) {
-    val uriHandler = LocalUriHandler.current
     RouteSheet(title = stringResource(Res.string.map_open_in), onDismiss = onDismiss) {
-        for (map in ExternalMap.entries) {
-            RouteRow(
-                title = stringResource(map.title),
-                onClick = {
-                    onDismiss()
-                    // Открыть ссылку нечем — редкость: на устройстве нет даже браузера.
-                    runCatching { uriHandler.openUri(map.pointUrl(point)) }
-                },
-                divider = map != ExternalMap.entries.last(),
-            )
+        ExternalMapRows(url = { it.pointUrl(point) }, onDismiss = onDismiss)
+    }
+}
+
+/**
+ * В каких картах посмотреть отзывы о месте. Своих оценок и отзывов в приложении нет.
+ *
+ * @param onFailed открыть ссылку на устройстве нечем
+ */
+@Composable
+internal fun ReviewsSheet(place: Place, onDismiss: () -> Unit, onFailed: () -> Unit) {
+    RouteSheet(title = stringResource(Res.string.place_reviews), onDismiss = onDismiss) {
+        Box(Modifier.padding(start = ScreenPadding, end = ScreenPadding, bottom = 8.dp)) {
+            Hint(stringResource(Res.string.place_reviews_hint))
         }
+        ExternalMapRows(url = { it.searchUrl(place) }, onDismiss = onDismiss, onFailed = onFailed)
+    }
+}
+
+/** Строка на каждые карты, для которых есть ссылка. */
+@Composable
+private fun ExternalMapRows(url: (ExternalMap) -> String?, onDismiss: () -> Unit, onFailed: () -> Unit = {}) {
+    val uriHandler = LocalUriHandler.current
+    val links = ExternalMap.entries.mapNotNull { map -> url(map)?.let { map to it } }
+    links.forEachIndexed { index, (map, link) ->
+        RouteRow(
+            title = stringResource(map.title),
+            onClick = {
+                onDismiss()
+                // Открыть ссылку нечем — редкость: на устройстве нет даже браузера.
+                runCatching { uriHandler.openUri(link) }.onFailure { onFailed() }
+            },
+            divider = index < links.lastIndex,
+        )
     }
 }
